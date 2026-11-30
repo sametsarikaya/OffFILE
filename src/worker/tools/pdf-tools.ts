@@ -385,7 +385,15 @@ async function repackLossless(source: ArrayBuffer, onProgress: ProgressFn): Prom
   return bytes.buffer as ArrayBuffer;
 }
 
-/** Renders every page to JPEG and rebuilds the document from those images. */
+/**
+ * Renders every page to JPEG and rebuilds the document from those images.
+ *
+ * Pages keep their original size in points, so a printed copy matches the
+ * source; `quality` only decides how many pixels back that size. Title, author
+ * and the like are carried over. A vector or text-only PDF is usually smaller
+ * than any picture of it, so when the rebuild comes out no smaller the original
+ * is handed back untouched rather than a worse file.
+ */
 async function rasteriseToPdf(
   source: ArrayBuffer,
   quality: string,
@@ -398,30 +406,56 @@ async function rasteriseToPdf(
   onProgress(10);
 
   const pdfDoc = await pdfjsLib.getDocument({
-    data: source,
+    data: source.slice(0),
     CanvasFactory: OffscreenCanvasFactory,
   } as Parameters<typeof pdfjsLib.getDocument>[0]).promise;
   const totalPages = pdfDoc.numPages;
   const outDoc = await PDFDocument.create();
+  await copyInfo(pdfDoc, outDoc);
   onProgress(15);
 
   for (let i = 1; i <= totalPages; i++) {
     const page = await pdfDoc.getPage(i);
+    // At scale 1 a pdf.js viewport is the page's size in points.
+    const { width: wPt, height: hPt } = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale });
-    const canvas = new OffscreenCanvas(viewport.width, viewport.height);
+    const canvas = new OffscreenCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
     const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
+    ctx.fillStyle = '#ffffff'; // JPEG has no transparency; unpainted areas would turn black
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx as unknown as CanvasRenderingContext2D, viewport })
       .promise;
     const jpegBlob = await canvas.convertToBlob({ type: 'image/jpeg', quality: jpegQ });
     const img = await outDoc.embedJpg(await jpegBlob.arrayBuffer());
-    const wPt = viewport.width * (72 / 96);
-    const hPt = viewport.height * (72 / 96);
     outDoc.addPage([wPt, hPt]).drawImage(img, { x: 0, y: 0, width: wPt, height: hPt });
     onProgress(15 + (i / totalPages) * 80);
   }
 
   const bytes = await outDoc.save();
+  if (bytes.byteLength >= source.byteLength) return source.slice(0);
   return bytes.buffer as ArrayBuffer;
+}
+
+/** Carries Title, Author, Subject and Keywords from one pdf-lib document into another. */
+function copyInfoFromDoc(from: PDFDocument, to: PDFDocument): void {
+  if (from.getTitle()) to.setTitle(from.getTitle()!);
+  if (from.getAuthor()) to.setAuthor(from.getAuthor()!);
+  if (from.getSubject()) to.setSubject(from.getSubject()!);
+  const keywords = from.getKeywords();
+  if (keywords) to.setKeywords(keywords.split(/\s*[,;]\s*/));
+}
+
+/** Carries Title, Author, Subject and Keywords from a pdf.js document into a pdf-lib one. */
+async function copyInfo(from: pdfjsLib.PDFDocumentProxy, to: PDFDocument): Promise<void> {
+  const info = ((await from.getMetadata().catch(() => null))?.info ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const text = (key: string) => (typeof info[key] === 'string' ? (info[key] as string) : '');
+  if (text('Title')) to.setTitle(text('Title'));
+  if (text('Author')) to.setAuthor(text('Author'));
+  if (text('Subject')) to.setSubject(text('Subject'));
+  if (text('Keywords')) to.setKeywords(text('Keywords').split(/\s*[,;]\s*/));
 }
 
 async function pdfMetadata(
@@ -608,46 +642,39 @@ async function pdfResizePage(
   let [pw, ph] = pageSizes[targetSize] ?? pageSizes.a4;
   if (orientation === 'landscape') [pw, ph] = [ph, pw];
 
-  const srcPdf = await pdfjsLib.getDocument({
-    data: buffers[0],
-    CanvasFactory: OffscreenCanvasFactory,
-  } as Parameters<typeof pdfjsLib.getDocument>[0]).promise;
-  const totalPgs = srcPdf.numPages;
+  // Embed the source pages as vector objects: text stays selectable, nothing is
+  // re-rendered, and the file stays about the size of the original.
+  const srcDoc = await PDFDocument.load(buffers[0], { updateMetadata: false });
   const outDoc = await PDFDocument.create();
+  copyInfoFromDoc(srcDoc, outDoc);
+  const embedded = await outDoc.embedPdf(srcDoc, srcDoc.getPageIndices());
   onProgress(15);
 
-  for (let i = 1; i <= totalPgs; i++) {
-    const page = await srcPdf.getPage(i);
-    const viewport = page.getViewport({ scale: 1.5 });
-    const canvas = new OffscreenCanvas(viewport.width, viewport.height);
-    const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
-    await page.render({ canvasContext: ctx as unknown as CanvasRenderingContext2D, viewport })
-      .promise;
-    const pngBlob = await canvas.convertToBlob({ type: 'image/png' });
-    const pngBuf = await pngBlob.arrayBuffer();
-    const img = await outDoc.embedPng(pngBuf);
-    const outPage = outDoc.addPage([pw, ph]);
-    const margin = 28;
-    const aw = pw - margin * 2;
-    const ah = ph - margin * 2;
-    const { width: iw, height: ih } = img.size();
-    const ratio = iw / ih;
-    let dw: number, dh: number;
-    if (ratio > aw / ah) {
-      dw = aw;
-      dh = aw / ratio;
-    } else {
-      dh = ah;
-      dw = ah * ratio;
-    }
-    outPage.drawImage(img, {
-      x: margin + (aw - dw) / 2,
-      y: margin + (ah - dh) / 2,
-      width: dw,
-      height: dh,
-    });
-    onProgress(15 + (i / totalPgs) * 80);
-  }
+  const margin = 28;
+  const aw = pw - margin * 2;
+  const ah = ph - margin * 2;
+
+  embedded.forEach((emb, i) => {
+    // A page flagged /Rotate 90 shows turned; bake that in so it lands the right way up.
+    const turn = (((srcDoc.getPage(i).getRotation().angle % 360) + 360) % 360) as
+      0 | 90 | 180 | 270;
+    const sideways = turn === 90 || turn === 270;
+    const vw = sideways ? emb.height : emb.width; // size as the page is displayed
+    const vh = sideways ? emb.width : emb.height;
+    const s = Math.min(aw / vw, ah / vh);
+    const x = margin + (aw - vw * s) / 2;
+    const y = margin + (ah - vh * s) / 2;
+
+    // Where the turned content's origin ends up, so it fills the box (x, y, vw*s, vh*s).
+    const place = {
+      0: { x, y, rotate: degrees(0) },
+      90: { x, y: y + emb.width * s, rotate: degrees(-90) },
+      180: { x: x + emb.width * s, y: y + emb.height * s, rotate: degrees(180) },
+      270: { x: x + emb.height * s, y, rotate: degrees(90) },
+    }[turn];
+    outDoc.addPage([pw, ph]).drawPage(emb, { ...place, xScale: s, yScale: s });
+    onProgress(15 + ((i + 1) / embedded.length) * 80);
+  });
 
   const bytes = await outDoc.save();
   onProgress(100);

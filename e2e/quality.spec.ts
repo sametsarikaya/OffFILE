@@ -1,6 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
+import { PNG_SIGNATURE, chunk } from './fixtures';
+import { randomBytes } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 /**
@@ -76,5 +79,125 @@ test.describe('Text to PDF', () => {
       { name: 'tr.txt', mimeType: 'text/plain', buffer: Buffer.from('Çalışıyor: şğı') },
     ]);
     expect(await pdfText(pdf)).toContain('Çalışıyor: şğı');
+  });
+});
+
+/** A PDF whose pages carry real text, so tools that flatten it to pictures are caught. */
+async function textPdf(pages = 2, rotate = 0): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  doc.setTitle('Quality Doc');
+  doc.setAuthor('QA Author');
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= pages; i++) {
+    const page = doc.addPage([595, 842]);
+    page.drawText(`Chapter ${i}`, { x: 60, y: 760, size: 28, font });
+    for (let l = 0; l < 20; l++)
+      page.drawText(`Line ${l + 1} of page ${i}: the quick brown fox.`, {
+        x: 60,
+        y: 700 - l * 18,
+        size: 11,
+        font,
+      });
+    if (rotate) page.setRotation(degrees(rotate));
+  }
+  return Buffer.from(await doc.save());
+}
+
+/** A scanned-looking PDF: one big incompressible picture on a US Letter page. */
+async function scanPdf(): Promise<Buffer> {
+  const width = 900;
+  const height = 700;
+  const raw = Buffer.alloc(height * (width * 3 + 1));
+  for (let y = 0; y < height; y++) randomBytes(width * 3).copy(raw, y * (width * 3 + 1) + 1);
+  // Hand-built PNG (RGB, filter 0): random noise stands in for a photo.
+  const png = rgbPng(width, height, raw);
+  const doc = await PDFDocument.create();
+  doc.setTitle('Scanned Doc');
+  const img = await doc.embedPng(png);
+  doc.addPage([612, 792]).drawImage(img, { x: 0, y: 0, width: 612, height: 792 });
+  return Buffer.from(await doc.save());
+}
+
+function rgbPng(width: number, height: number, raw: Buffer): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2; // RGB
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+const pdfUpload = (name: string, buffer: Buffer): Upload => ({
+  name,
+  mimeType: 'application/pdf',
+  buffer,
+});
+
+test.describe('Resize Pages', () => {
+  test('keeps text selectable and the file small', async ({ page }) => {
+    const source = await textPdf(3);
+    const out = await runTool(page, 'pdf-resize-page', [pdfUpload('doc.pdf', source)], async () => {
+      await page.selectOption('#opt-size', 'letter');
+    });
+    const doc = await PDFDocument.load(out);
+    expect(doc.getPageCount()).toBe(3);
+    expect(doc.getPage(0).getSize()).toEqual({ width: 612, height: 792 });
+    const text = await pdfText(out);
+    expect(text).toContain('Chapter 1');
+    expect(text).toContain('Chapter 3');
+    expect(out.length).toBeLessThan(source.length * 3); // was ~150x: every page became a picture
+    expect(doc.getTitle()).toBe('Quality Doc');
+    expect(doc.getAuthor()).toBe('QA Author');
+  });
+
+  test('turns a page that was stored rotated the right way up', async ({ page }) => {
+    const out = await runTool(page, 'pdf-resize-page', [
+      pdfUpload('rot.pdf', await textPdf(1, 90)),
+    ]);
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(out) }).promise;
+    const pg = await pdf.getPage(1);
+    expect(pg.rotate).toBe(0);
+    // On a /Rotate 90 page, text reads top to bottom. With the rotation baked in, the text
+    // matrix itself must now point down the page: a ~ 0 and b < 0.
+    const items = (await pg.getTextContent()).items.filter((i) => 'str' in i && i.str.trim());
+    const [a, b, , , e, f] = (items[0] as { transform: number[] }).transform;
+    expect(Math.abs(a)).toBeLessThan(0.01);
+    expect(b).toBeLessThan(0);
+    // ...and it must land on the page, not off its edge.
+    expect(e).toBeGreaterThan(0);
+    expect(e).toBeLessThan(595.28);
+    expect(f).toBeGreaterThan(0);
+    expect(f).toBeLessThan(841.89);
+  });
+});
+
+test.describe('Compress PDF (rasterise)', () => {
+  test('keeps the page size and the title while shrinking a scan', async ({ page }) => {
+    const source = await scanPdf();
+    const out = await runTool(page, 'compress-pdf', [pdfUpload('scan.pdf', source)], async () => {
+      await page.selectOption('#opt-mode', 'raster');
+      await page.selectOption('#opt-quality', 'low');
+    });
+    const doc = await PDFDocument.load(out);
+    const { width, height } = doc.getPage(0).getSize();
+    // The page used to come back at 0.6x (low) or 1.35x (high) of its size.
+    expect(width).toBeCloseTo(612, 0);
+    expect(height).toBeCloseTo(792, 0);
+    expect(out.length).toBeLessThan(source.length / 2);
+    expect(doc.getTitle()).toBe('Scanned Doc');
+  });
+
+  test('never hands back a bigger file: a text PDF comes back untouched', async ({ page }) => {
+    const source = await textPdf(2);
+    const out = await runTool(page, 'compress-pdf', [pdfUpload('text.pdf', source)], async () => {
+      await page.selectOption('#opt-mode', 'raster');
+    });
+    expect(out.length).toBeLessThanOrEqual(source.length);
+    expect(await pdfText(out)).toContain('Chapter 2'); // still real text, not a picture
   });
 });
