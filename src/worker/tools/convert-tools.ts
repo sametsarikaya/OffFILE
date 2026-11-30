@@ -654,6 +654,9 @@ async function faviconGenerator(
   const ext = fmt === 'image/webp' ? 'webp' : 'png';
   const sizeSet = String(options.includeSizes || 'standard');
   const sizes = SIZE_SETS[sizeSet] ?? SIZE_SETS.standard;
+  // 'contain' pads a non-square source with transparency; 'cover' crops it to fill the square.
+  // Either way the picture keeps its proportions: it used to be stretched to a square.
+  const cover = String(options.fit || 'contain') === 'cover';
 
   // Load source image as ImageBitmap
   const mime = fileMimes[0] || 'image/png';
@@ -669,7 +672,13 @@ async function faviconGenerator(
     const size = sizes[i];
     const canvas = new OffscreenCanvas(size, size);
     const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(bitmap, 0, 0, size, size);
+    ctx.imageSmoothingQuality = 'high';
+    const ratio = cover
+      ? Math.max(size / bitmap.width, size / bitmap.height)
+      : Math.min(size / bitmap.width, size / bitmap.height);
+    const dw = bitmap.width * ratio;
+    const dh = bitmap.height * ratio;
+    ctx.drawImage(bitmap, (size - dw) / 2, (size - dh) / 2, dw, dh);
     const blob = await canvas.convertToBlob({ type: fmt, quality: 0.95 });
     const buf = await blob.arrayBuffer();
 

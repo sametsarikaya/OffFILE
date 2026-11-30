@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import JSZip from 'jszip';
 import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
 import { PNG_SIGNATURE, chunk } from './fixtures';
 import { randomBytes } from 'node:crypto';
@@ -285,5 +286,41 @@ test.describe('transparency and size', () => {
     });
     expect(out.length).toBeLessThanOrEqual(source.buffer.length);
     expect(out.subarray(0, 2).toString('hex')).toBe('ffd8'); // original JPEG kept, not a PNG
+  });
+});
+
+test.describe('Favicon Generator', () => {
+  const WIDE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"><rect width="200" height="120" fill="#0a84ff"/><circle cx="100" cy="60" r="40" fill="#ffd60a"/></svg>`;
+  const wide = (): Upload => ({
+    name: 'wide.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from(WIDE_SVG),
+  });
+
+  async function icon512(page: Page, fit: 'contain' | 'cover') {
+    const zip = await JSZip.loadAsync(
+      await runTool(page, 'favicon-generator', [wide()], async () => {
+        await page.selectOption('#opt-fit', fit);
+      })
+    );
+    return zip.file('favicon-512x512.png')!.async('nodebuffer');
+  }
+
+  test('keeps proportions: a wide logo is padded, not stretched into an oval', async ({ page }) => {
+    const png = await icon512(page, 'contain');
+    // 200x120 fills the width, so the top ~100px of the 512 square is empty padding...
+    expect((await pixelAt(page, png, 'image/png', 256, 20))[3]).toBe(0);
+    // ...and the circle (r=40 of a 120 high logo => radius 102px at this size) is still round.
+    // Stretched into a square it became 171px tall, so the column above/below it would be yellow.
+    const probe = (dy: number) => pixelAt(page, png, 'image/png', 256, 256 + dy);
+    expect((await probe(-90))[0]).toBeGreaterThan(200); // inside the circle: yellow
+    expect((await probe(90))[0]).toBeGreaterThan(200);
+    expect((await probe(-115))[0]).toBeLessThan(80); // just outside it: blue
+    expect((await probe(115))[0]).toBeLessThan(80);
+  });
+
+  test('"fill" crops to a full square instead', async ({ page }) => {
+    const png = await icon512(page, 'cover');
+    expect((await pixelAt(page, png, 'image/png', 256, 20))[3]).toBe(255);
   });
 });
