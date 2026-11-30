@@ -55,7 +55,9 @@ describe('isFileTypeAllowed', () => {
 
   it('accepts a .zip however the browser labels it', () => {
     expect(isFileTypeAllowed(fileOfType('application/zip', 'a.zip'), '.zip')).toBe(true);
-    expect(isFileTypeAllowed(fileOfType('application/x-zip-compressed', 'a.zip'), '.zip')).toBe(true);
+    expect(isFileTypeAllowed(fileOfType('application/x-zip-compressed', 'a.zip'), '.zip')).toBe(
+      true
+    );
   });
 
   it('accepts text, markdown and csv for Text to PDF', () => {

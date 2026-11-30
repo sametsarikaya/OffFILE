@@ -206,7 +206,7 @@ test.describe('Compress PDF (rasterise)', () => {
 /** Builds an image in the browser (the repo carries no binary fixtures). */
 async function makeImage(
   page: Page,
-  kind: 'transparent-png' | 'noise-jpeg',
+  kind: 'transparent-png' | 'noise-jpeg' | 'bands-png',
   name: string
 ): Promise<Upload> {
   await page.goto('/');
@@ -215,7 +215,12 @@ async function makeImage(
     c.width = 400;
     c.height = 300;
     const ctx = c.getContext('2d')!;
-    if (k === 'transparent-png') {
+    if (k === 'bands-png') {
+      ['#ff0000', '#00ff00', '#0000ff', '#ffff00'].forEach((colour, i) => {
+        ctx.fillStyle = colour;
+        ctx.fillRect(i * 100, 0, 100, 300);
+      });
+    } else if (k === 'transparent-png') {
       ctx.fillStyle = '#ff5000';
       ctx.beginPath();
       ctx.arc(200, 150, 100, 0, Math.PI * 2);
@@ -322,5 +327,26 @@ test.describe('Favicon Generator', () => {
   test('"fill" crops to a full square instead', async ({ page }) => {
     const png = await icon512(page, 'cover');
     expect((await pixelAt(page, png, 'image/png', 256, 20))[3]).toBe(255);
+  });
+});
+
+test.describe('Color Palette', () => {
+  test('finds the four real colours of a four-band image, once each', async ({ page }) => {
+    const source = await makeImage(page, 'bands-png', 'bands.png');
+    await page.goto('/#/tool/color-palette');
+    await page.locator('#dz-file-input').first().setInputFiles([source]);
+    await expect(page.locator('#process-btn.process-btn--ready')).toBeVisible();
+    await page.locator('#process-btn').click();
+    await expect(page.locator('.palette-swatch').first()).toBeVisible({ timeout: 30_000 });
+    const labels = await page
+      .locator('.palette-swatch')
+      .evaluateAll((els) =>
+        els.map(
+          (el) =>
+            (el.getAttribute('aria-label') ?? el.textContent ?? '').match(/#[0-9A-F]{6}/i)?.[0]
+        )
+      );
+    // Used to be #0707F5, #0000FF, #0000FF, #02FD01, #FD7F01: blue twice, no red, an orange blend.
+    expect([...labels].sort()).toEqual(['#0000FF', '#00FF00', '#FF0000', '#FFFF00']);
   });
 });

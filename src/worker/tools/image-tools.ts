@@ -1,4 +1,5 @@
 import { loadBitmap, bitmapToBuffer, canvasToBlob, outMime, outExt } from '../utils';
+import { extractPalette, type Rgb } from '../palette';
 
 type ProgressFn = (p: number) => void;
 interface ProcessResult {
@@ -581,41 +582,6 @@ function rgbToHex([r, g, b]: [number, number, number]): string {
   );
 }
 
-function medianCut(pixels: [number, number, number][], n: number): [number, number, number][] {
-  if (!pixels.length) return [];
-  const buckets: [number, number, number][][] = [pixels];
-  while (buckets.length < n) {
-    let maxRange = 0,
-      splitIdx = 0,
-      splitCh = 0;
-    buckets.forEach((bucket, bi) => {
-      [0, 1, 2].forEach((ch) => {
-        let min = 255,
-          max = 0;
-        for (const p of bucket) {
-          if (p[ch] < min) min = p[ch];
-          if (p[ch] > max) max = p[ch];
-        }
-        const range = max - min;
-        if (range > maxRange) {
-          maxRange = range;
-          splitIdx = bi;
-          splitCh = ch;
-        }
-      });
-    });
-    const toSplit = buckets[splitIdx];
-    toSplit.sort((a, b) => a[splitCh] - b[splitCh]);
-    const mid = Math.floor(toSplit.length / 2);
-    buckets.splice(splitIdx, 1, toSplit.slice(0, mid), toSplit.slice(mid));
-    if (!buckets[buckets.length - 1].length) break;
-  }
-  return buckets.map((b) => {
-    const avg = (ch: number) => Math.round(b.reduce((s, p) => s + p[ch], 0) / b.length);
-    return [avg(0), avg(1), avg(2)] as [number, number, number];
-  });
-}
-
 async function colorPalette(
   buffers: ArrayBuffer[],
   fileNames: string[],
@@ -626,19 +592,22 @@ async function colorPalette(
   const numColors = parseInt(options.colors as string) || 8;
   onProgress(20);
   const bitmap = await loadBitmap(buffers[0], fileMimes[0]);
-  const sampleSize = 150;
-  const canvas = new OffscreenCanvas(sampleSize, sampleSize);
+  // Sample at most 256px on the long side, keeping the proportions.
+  const sampleScale = Math.min(1, 256 / Math.max(bitmap.width, bitmap.height));
+  const sampleW = Math.max(1, Math.round(bitmap.width * sampleScale));
+  const sampleH = Math.max(1, Math.round(bitmap.height * sampleScale));
+  const canvas = new OffscreenCanvas(sampleW, sampleH);
   const ctx = canvas.getContext('2d')!;
-  ctx.drawImage(bitmap, 0, 0, sampleSize, sampleSize);
+  ctx.drawImage(bitmap, 0, 0, sampleW, sampleH);
   bitmap.close();
   onProgress(40);
-  const data = ctx.getImageData(0, 0, sampleSize, sampleSize).data;
-  const pixels: [number, number, number][] = [];
+  const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
+  const pixels: Rgb[] = [];
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] < 128) continue;
     pixels.push([data[i], data[i + 1], data[i + 2]]);
   }
-  const palette = medianCut(pixels, numColors);
+  const palette = extractPalette(pixels, numColors);
   onProgress(75);
   const colors = palette.map((c) => ({ hex: rgbToHex(c), r: c[0], g: c[1], b: c[2] }));
   const json = JSON.stringify({ source: fileNames[0], colors });
