@@ -256,28 +256,17 @@ async function svgToPng(
   const scale = Math.max(1, Math.min(4, Number(options.scale) || 2));
   onProgress(20);
 
-  const svgText = new TextDecoder().decode(buffers[0]);
-  const blob = new Blob([svgText], { type: 'image/svg+xml' });
-
+  // The main thread already drew the SVG at `scale` (see svgRaster.ts); this is its PNG.
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(blob);
+    bitmap = await createImageBitmap(new Blob([buffers[0]], { type: 'image/png' }));
   } catch {
-    throw new Error(
-      'Failed to load SVG. Ensure it has valid width/height attributes and is well-formed XML.'
-    );
-  }
-
-  if (bitmap.width === 0 || bitmap.height === 0) {
-    bitmap.close();
-    throw new Error(
-      'SVG has no intrinsic dimensions. Add width and height attributes to the <svg> root element.'
-    );
+    throw new Error('Failed to load SVG. Make sure it is well-formed XML with an <svg> root.');
   }
 
   onProgress(50);
-  const w = Math.round(bitmap.width * scale);
-  const h = Math.round(bitmap.height * scale);
+  const w = bitmap.width;
+  const h = bitmap.height;
   const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext('2d')!;
 
@@ -295,7 +284,7 @@ async function svgToPng(
   const buffer = await outBlob.arrayBuffer();
   onProgress(100);
 
-  const base = fileNames[0].replace(/\.svg$/i, '');
+  const base = fileNames[0].replace(/\.[^.]+$/, '');
   return { buffer, filename: `${base}@${scale}x.${ext}`, mime: format };
 }
 
