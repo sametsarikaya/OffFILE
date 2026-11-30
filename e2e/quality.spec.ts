@@ -350,3 +350,68 @@ test.describe('Color Palette', () => {
     expect([...labels].sort()).toEqual(['#0000FF', '#00FF00', '#FF0000', '#FFFF00']);
   });
 });
+
+/** Inserts an EXIF orientation tag right after the JPEG start marker. */
+function withExifOrientation(jpeg: Buffer, orientation: number): Buffer {
+  const tiff = Buffer.from([
+    0x4d,
+    0x4d,
+    0x00,
+    0x2a,
+    0x00,
+    0x00,
+    0x00,
+    0x08, // big-endian TIFF header, IFD at 8
+    0x00,
+    0x01, // one entry
+    0x01,
+    0x12,
+    0x00,
+    0x03,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    orientation,
+    0x00,
+    0x00, // Orientation
+    0x00,
+    0x00,
+    0x00,
+    0x00, // no next IFD
+  ]);
+  const body = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]);
+  const segment = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, body.length + 2]), body]);
+  return Buffer.concat([jpeg.subarray(0, 2), segment, jpeg.subarray(2)]);
+}
+
+test.describe('Image to PDF', () => {
+  test('stores a JPEG as is instead of inflating it into a raw bitmap', async ({ page }) => {
+    const source = await makeImage(page, 'noise-jpeg', 'photo.jpg');
+    const out = await runTool(page, 'image-to-pdf', [source], async () => {
+      await page.selectOption('#opt-pageSize', 'fit');
+    });
+    // It used to be a flate-compressed RGB bitmap: about five times the JPEG.
+    expect(out.length).toBeLessThan(source.buffer.length * 1.2);
+    expect(out.includes(Buffer.from('/DCTDecode'))).toBe(true);
+    const doc = await PDFDocument.load(out);
+    expect(doc.getPage(0).getSize()).toEqual({ width: 400, height: 300 });
+  });
+
+  test('stands a phone photo (EXIF orientation 6) upright', async ({ page }) => {
+    const source = await makeImage(page, 'noise-jpeg', 'phone.jpg');
+    const turned = { ...source, buffer: withExifOrientation(source.buffer, 6) };
+    const out = await runTool(page, 'image-to-pdf', [turned], async () => {
+      await page.selectOption('#opt-pageSize', 'fit');
+    });
+    // Stored 400x300 but meant to be shown rotated: 300 wide, 400 tall.
+    expect((await PDFDocument.load(out)).getPage(0).getSize()).toEqual({ width: 300, height: 400 });
+  });
+
+  test('keeps the transparency of a PNG', async ({ page }) => {
+    const source = await makeImage(page, 'transparent-png', 'logo.png');
+    const out = await runTool(page, 'image-to-pdf', [source]);
+    expect(out.includes(Buffer.from('/SMask'))).toBe(true);
+  });
+});

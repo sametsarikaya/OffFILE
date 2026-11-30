@@ -3,7 +3,7 @@ import fontkit from '@pdf-lib/fontkit';
 import monoFontUrl from '../../assets/fonts/DejaVuSansMono-subset.ttf?url';
 import * as pdfjsLib from 'pdfjs-dist';
 import JSZip from 'jszip';
-import { OffscreenCanvasFactory, loadBitmap } from '../utils';
+import { OffscreenCanvasFactory, loadBitmap, canvasToBlob, jpegOrientation } from '../utils';
 import { generateQR } from './qr-generator';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
@@ -161,6 +161,38 @@ async function pdfToText(
   return { buffer, filename: `${base}_text.txt`, mime: 'text/plain' };
 }
 
+/**
+ * Puts an image into the PDF. JPEGs and PNGs go in as they are, so a 1.5 MB photo
+ * stays about 1.5 MB (it used to be decoded and stored as a raw bitmap: 5x bigger).
+ * Anything else, and a JPEG stored turned (EXIF orientation, i.e. most phone
+ * photos), is drawn on a canvas first so it ends up the right way up.
+ */
+async function embedImage(doc: PDFDocument, buffer: ArrayBuffer, mime: string | undefined) {
+  const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+  const isJpeg = head[0] === 0xff && head[1] === 0xd8;
+  const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+
+  if (isJpeg && jpegOrientation(buffer) === 1) return doc.embedJpg(buffer);
+  if (isPng) {
+    try {
+      return await doc.embedPng(buffer);
+    } catch {
+      // An unusual PNG variant pdf-lib cannot read: fall through to the canvas.
+    }
+  }
+
+  const bitmap = await loadBitmap(buffer, mime || 'image/jpeg');
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  // Photos (JPEG, AVIF, HEIC) stay JPEG; formats that may carry transparency stay PNG.
+  const photo = isJpeg || /avif|heic|heif/.test(mime ?? '');
+  const blob = photo
+    ? await canvasToBlob(canvas, 'image/jpeg', 0.92)
+    : await canvas.convertToBlob({ type: 'image/png' });
+  return photo ? doc.embedJpg(await blob.arrayBuffer()) : doc.embedPng(await blob.arrayBuffer());
+}
+
 async function imageToPdf(
   buffers: ArrayBuffer[],
   fileNames: string[],
@@ -175,16 +207,8 @@ async function imageToPdf(
   };
   const doc = await PDFDocument.create();
   for (let i = 0; i < buffers.length; i++) {
-    const mime = fileMimes[i] || 'image/jpeg';
-    const bitmap = await loadBitmap(buffers[i], mime);
-    const iw = bitmap.width,
-      ih = bitmap.height;
-    const canvas = new OffscreenCanvas(iw, ih);
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    const pngBlob = await canvas.convertToBlob({ type: 'image/png' });
-    const pngBuf = await pngBlob.arrayBuffer();
-    const img = await doc.embedPng(pngBuf);
+    const img = await embedImage(doc, buffers[i], fileMimes[i]);
+    const { width: iw, height: ih } = img.size();
     let page;
     if (pageSize === 'fit') {
       page = doc.addPage([iw, ih]);
