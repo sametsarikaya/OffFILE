@@ -1,8 +1,3 @@
-export interface ToolResult {
-  blob: Blob;
-  filename: string;
-}
-
 export interface ToolOption {
   id: string;
   label: string;
@@ -46,13 +41,6 @@ export interface Tool {
 
   /** When true, tool page skips the drop zone (e.g. QR code has no file input) */
   skipDropZone?: boolean;
-
-  /** Legacy fallback - worker handles processing for all tools */
-  process?: (
-    files: File[],
-    options: Record<string, unknown>,
-    onProgress: (percent: number) => void
-  ) => Promise<ToolResult>;
 }
 
 export interface PaletteColor {
@@ -73,13 +61,19 @@ export interface DropZoneConfig {
 export interface WorkerRequest {
   id: string;
   toolId: string;
-  buffers: ArrayBuffer[];
-  fileNames: string[];
-  fileMimes: string[];
+  /**
+   * The File objects themselves. Structured clone passes the underlying blob
+   * by reference, so the bytes are only read once - inside the worker - rather
+   * than being loaded into main-thread memory first.
+   */
+  files: File[];
   options: Record<string, unknown>;
 }
 
 export type WorkerResponse =
   | { type: 'progress'; id: string; percent: number }
-  | { type: 'result';   id: string; buffer: ArrayBuffer; filename: string; mime: string }
-  | { type: 'error';    id: string; message: string };
+  /** Result written to OPFS; `name` is the entry to read it back from. */
+  | { type: 'result-file'; id: string; name: string; filename: string; mime: string }
+  /** Result transferred directly, for browsers without OPFS. */
+  | { type: 'result'; id: string; buffer: ArrayBuffer; filename: string; mime: string }
+  | { type: 'error'; id: string; message: string };
