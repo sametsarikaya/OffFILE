@@ -21,6 +21,7 @@ export async function runTool(
   files: Upload[],
   set?: () => Promise<void>
 ) {
+  await page.goto('/'); // a second run in one test must start from the home page, not the finished tool
   await page.goto(`/#/tool/${tool}`);
   if (files.length) await page.locator('#dz-file-input').first().setInputFiles(files);
   await expect(page.locator('#process-btn.process-btn--ready')).toBeVisible();
@@ -414,4 +415,32 @@ test.describe('Image to PDF', () => {
     const out = await runTool(page, 'image-to-pdf', [source]);
     expect(out.includes(Buffer.from('/SMask'))).toBe(true);
   });
+});
+
+const pngSize = (png: Buffer) => ({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) });
+
+test.describe('PDF to Image', () => {
+  test('renders at 150 dpi by default and honours the resolution setting', async ({ page }) => {
+    const source = pdfUpload('a4.pdf', await textPdf(1));
+    const normal = await runTool(page, 'pdf-to-image', [source]);
+    // A4 is 595 x 842 pt: 150 dpi => 1240 x 1754 (it was fixed at 108 dpi, 893 x 1263).
+    expect(pngSize(normal)).toEqual({ width: 1240, height: 1754 });
+
+    const print = await runTool(page, 'pdf-to-image', [source], async () => {
+      await page.selectOption('#pti-resolution', '300');
+    });
+    expect(pngSize(print)).toEqual({ width: 2479, height: 3508 });
+  });
+});
+
+test.describe('QR Code', () => {
+  for (const size of ['256', '512', '1024']) {
+    test(`the ${size}px option makes a ${size}px image`, async ({ page }) => {
+      const png = await runTool(page, 'qr-code', [], async () => {
+        await page.locator('#opt-text').fill('https://example.com/some/long/path?with=query');
+        await page.selectOption('#opt-size', size);
+      });
+      expect(pngSize(png)).toEqual({ width: Number(size), height: Number(size) });
+    });
+  }
 });

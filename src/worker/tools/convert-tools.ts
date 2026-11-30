@@ -71,6 +71,9 @@ function parsePageRanges(input: string, total: number): number[] {
   return [...pages].sort((a, b) => a - b);
 }
 
+/** Longest side, in pixels, a rendered PDF page may have. */
+const MAX_RENDER_SIDE = 8000;
+
 async function pdfToImage(
   buffers: ArrayBuffer[],
   fileNames: string[],
@@ -80,7 +83,8 @@ async function pdfToImage(
   const format = (options.format as string) || 'image/png';
   const ext = format === 'image/jpeg' ? 'jpg' : 'png';
   const quality = format === 'image/jpeg' ? 0.92 : 1;
-  const SCALE = 1.5;
+  // pdf.js draws at 72 dpi when the scale is 1. The default used to be a fixed 1.5 (108 dpi).
+  const dpi = Number(options.resolution) || 150;
 
   onProgress(5);
   const pdfDoc = await pdfjsLib.getDocument({
@@ -99,7 +103,10 @@ async function pdfToImage(
 
   const renderPage = async (pageNum: number) => {
     const page = await pdfDoc.getPage(pageNum);
-    const viewport = page.getViewport({ scale: SCALE });
+    const natural = page.getViewport({ scale: 1 });
+    // Browsers refuse canvases past ~16k pixels a side; a poster at 300 dpi would hit that.
+    const scale = Math.min(dpi / 72, MAX_RENDER_SIDE / Math.max(natural.width, natural.height));
+    const viewport = page.getViewport({ scale });
     const canvas = new OffscreenCanvas(Math.round(viewport.width), Math.round(viewport.height));
     const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
     ctx.fillStyle = '#ffffff';
@@ -388,8 +395,10 @@ async function qrCode(
   // Draw QR on OffscreenCanvas with quiet zone (4 modules on each side)
   const quiet = 4;
   const totalMod = modules + quiet * 2;
-  const cellPx = Math.max(1, Math.floor(outputSize / totalMod));
-  const canvasSize = totalMod * cellPx;
+  // The image is exactly outputSize square. Module edges are rounded to whole pixels, so
+  // modules differ by at most one pixel (it used to round the module size down: 492px for 512).
+  const canvasSize = outputSize;
+  const edge = (i: number) => Math.round((i * canvasSize) / totalMod);
 
   const canvas = new OffscreenCanvas(canvasSize, canvasSize);
   const ctx = canvas.getContext('2d')!;
@@ -401,7 +410,9 @@ async function qrCode(
   for (let r = 0; r < modules; r++) {
     for (let c = 0; c < modules; c++) {
       if (matrix[r][c]) {
-        ctx.fillRect((quiet + c) * cellPx, (quiet + r) * cellPx, cellPx, cellPx);
+        const x = edge(quiet + c);
+        const y = edge(quiet + r);
+        ctx.fillRect(x, y, edge(quiet + c + 1) - x, edge(quiet + r + 1) - y);
       }
     }
   }

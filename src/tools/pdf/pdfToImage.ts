@@ -51,6 +51,18 @@ const pdfToImage: Tool = {
   multiple: false,
   options: [
     {
+      id: 'resolution',
+      label: 'Resolution',
+      type: 'select',
+      options: [
+        { value: '96', label: '96 dpi (screen)' },
+        { value: '150', label: '150 dpi (good for reading)' },
+        { value: '200', label: '200 dpi' },
+        { value: '300', label: '300 dpi (print)' },
+      ],
+      defaultValue: '150',
+    },
+    {
       id: 'format',
       label: 'Output format',
       type: 'select',
@@ -124,6 +136,35 @@ const pdfToImage: Tool = {
     fmtRow.appendChild(fmtLabel);
     fmtRow.appendChild(fmtSelect);
     wrap.appendChild(fmtRow);
+
+    // Resolution row
+    const dpiRow = document.createElement('div');
+    dpiRow.className = 'split-mode-row';
+    const dpiLabel = document.createElement('label');
+    dpiLabel.className = 'option-group__label';
+    dpiLabel.htmlFor = 'pti-resolution';
+    dpiLabel.textContent = 'Resolution:';
+    const dpiSelect = document.createElement('select');
+    dpiSelect.id = 'pti-resolution';
+    dpiSelect.className = 'option-group__select';
+    [
+      ['96', '96 dpi (screen)'],
+      ['150', '150 dpi (good for reading)'],
+      ['200', '200 dpi'],
+      ['300', '300 dpi (print)'],
+    ].forEach(([v, l]) => {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = l;
+      if (v === String(options.resolution ?? '150')) opt.selected = true;
+      dpiSelect.appendChild(opt);
+    });
+    dpiSelect.addEventListener('change', () => {
+      options.resolution = dpiSelect.value;
+    });
+    dpiRow.appendChild(dpiLabel);
+    dpiRow.appendChild(dpiSelect);
+    wrap.appendChild(dpiRow);
 
     // Header with page counter
     const hdr = document.createElement('div');
