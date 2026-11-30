@@ -58,4 +58,20 @@ describe('extractPalette', () => {
     expect(extractPalette([], 5)).toEqual([]);
     expect(extractPalette(fill([5, 6, 7], 50), 5)).toEqual([[5, 6, 7]]);
   });
+
+  // Regression: an earlier cut-off on how common a colour had to be left a photo, where every
+  // shade is rare, with a single colour.
+  it('still finds a full palette in an image where every shade is rare', () => {
+    const pixels: Rgb[] = [];
+    for (let r = 0; r < 256; r += 4)
+      for (let g = 0; g < 256; g += 4) pixels.push([r, g, (r + g) % 256]);
+    expect(extractPalette(pixels, 5)).toHaveLength(5);
+  });
+
+  it('works on a tiny image', () => {
+    const pixels: Rgb[] = [];
+    for (let y = 0; y < 24; y++)
+      for (let x = 0; x < 24; x++) pixels.push([(x * 255) / 23, (y * 255) / 23, 128]);
+    expect(extractPalette(pixels, 5)).toHaveLength(5);
+  });
 });

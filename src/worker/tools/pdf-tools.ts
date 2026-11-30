@@ -390,9 +390,9 @@ async function repackLossless(source: ArrayBuffer, onProgress: ProgressFn): Prom
  *
  * Pages keep their original size in points, so a printed copy matches the
  * source; `quality` only decides how many pixels back that size. Title, author
- * and the like are carried over. A vector or text-only PDF is usually smaller
- * than any picture of it, so when the rebuild comes out no smaller the original
- * is handed back untouched rather than a worse file.
+ * and the like are carried over. This is the method the user picked, so it always
+ * flattens the pages: a text-only PDF can come out larger, which the result screen
+ * shows, and the lossless method is the one that never makes a file worse.
  */
 async function rasteriseToPdf(
   source: ArrayBuffer,
@@ -432,7 +432,6 @@ async function rasteriseToPdf(
   }
 
   const bytes = await outDoc.save();
-  if (bytes.byteLength >= source.byteLength) return source.slice(0);
   return bytes.buffer as ArrayBuffer;
 }
 
@@ -647,14 +646,23 @@ async function pdfResizePage(
   const srcDoc = await PDFDocument.load(buffers[0], { updateMetadata: false });
   const outDoc = await PDFDocument.create();
   copyInfoFromDoc(srcDoc, outDoc);
-  const embedded = await outDoc.embedPdf(srcDoc, srcDoc.getPageIndices());
+  // A blank page has no content stream and cannot be embedded: it just becomes a blank page.
+  const withContent = srcDoc.getPageIndices().filter((i) => srcDoc.getPage(i).node.Contents());
+  const embeddedByIndex = new Map(
+    (await outDoc.embedPdf(srcDoc, withContent)).map((emb, k) => [withContent[k], emb] as const)
+  );
   onProgress(15);
 
   const margin = 28;
   const aw = pw - margin * 2;
   const ah = ph - margin * 2;
 
-  embedded.forEach((emb, i) => {
+  srcDoc.getPageIndices().forEach((i) => {
+    const emb = embeddedByIndex.get(i);
+    if (!emb) {
+      outDoc.addPage([pw, ph]);
+      return;
+    }
     // A page flagged /Rotate 90 shows turned; bake that in so it lands the right way up.
     const turn = (((srcDoc.getPage(i).getRotation().angle % 360) + 360) % 360) as
       0 | 90 | 180 | 270;
@@ -673,7 +681,7 @@ async function pdfResizePage(
       270: { x: x + emb.height * s, y, rotate: degrees(90) },
     }[turn];
     outDoc.addPage([pw, ph]).drawPage(emb, { ...place, xScale: s, yScale: s });
-    onProgress(15 + ((i + 1) / embedded.length) * 80);
+    onProgress(15 + ((i + 1) / srcDoc.getPageCount()) * 80);
   });
 
   const bytes = await outDoc.save();

@@ -49,7 +49,9 @@ test.describe('files the drop zone used to reject', () => {
   });
 
   test('create-zip takes files of any type', async ({ page }) => {
-    const zip = await JSZip.loadAsync(await run(page, 'create-zip', [textFile(), pngFile('a.png')]));
+    const zip = await JSZip.loadAsync(
+      await run(page, 'create-zip', [textFile(), pngFile('a.png')])
+    );
     expect(Object.keys(zip.files).sort()).toEqual(['a.png', 'notes.txt']);
   });
 

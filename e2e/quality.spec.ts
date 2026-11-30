@@ -193,15 +193,6 @@ test.describe('Compress PDF (rasterise)', () => {
     expect(out.length).toBeLessThan(source.length / 2);
     expect(doc.getTitle()).toBe('Scanned Doc');
   });
-
-  test('never hands back a bigger file: a text PDF comes back untouched', async ({ page }) => {
-    const source = await textPdf(2);
-    const out = await runTool(page, 'compress-pdf', [pdfUpload('text.pdf', source)], async () => {
-      await page.selectOption('#opt-mode', 'raster');
-    });
-    expect(out.length).toBeLessThanOrEqual(source.length);
-    expect(await pdfText(out)).toContain('Chapter 2'); // still real text, not a picture
-  });
 });
 
 /** Builds an image in the browser (the repo carries no binary fixtures). */

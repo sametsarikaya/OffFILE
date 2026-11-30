@@ -21,8 +21,15 @@ function distance(a: Rgb | Bin, b: Rgb | Bin): number {
 /** Colours closer than this read as the same colour; the search relaxes towards it. */
 const MIN_DISTANCES = [150, 110, 80, 55, 40];
 
-/** Ignore colours covering less than this share of the image: anti-aliasing and noise. */
-const MIN_SHARE = 0.003;
+/**
+ * A colour only earns a place if it is the nearest one for at least this share of the image.
+ * That drops anti-aliasing blends and noise in a flat graphic, yet never starves a photo,
+ * where every shade is rare but each region of colour space still holds plenty of pixels.
+ */
+const MIN_SHARE = 0.004;
+
+/** Only the most common colours are tried as centres: enough to cover any image, and fast. */
+const MAX_CANDIDATES = 300;
 
 /**
  * Picks up to `n` dominant, clearly different colours from a list of pixels.
@@ -61,17 +68,26 @@ export function extractPalette(pixels: ArrayLike<Rgb>, n: number): Rgb[] {
       count: bin.count,
     }))
     .sort((a, b) => b.count - a.count);
+  const candidates = bins.slice(0, MAX_CANDIDATES);
+  const minMass = total * MIN_SHARE;
 
-  const floor = Math.max(1, total * MIN_SHARE);
-  const candidates = bins.filter((bin) => bin.count >= floor);
-  if (candidates.length === 0) candidates.push(bins[0]);
+  /** Pixels that would belong to `candidate` if it joined `centres`. */
+  const massOf = (candidate: Bin, centres: Bin[]): number => {
+    let mass = 0;
+    for (const bin of bins) {
+      const own = distance(bin, candidate);
+      if (centres.every((c) => own < distance(bin, c))) mass += bin.count;
+    }
+    return mass;
+  };
 
-  const centres: Bin[] = [];
+  const centres: Bin[] = [candidates[0]];
   for (const minDistance of MIN_DISTANCES) {
     for (const bin of candidates) {
       if (centres.length >= n) break;
       if (centres.includes(bin)) continue;
-      if (centres.every((c) => distance(c, bin) >= minDistance)) centres.push(bin);
+      if (centres.some((c) => distance(c, bin) < minDistance)) continue;
+      if (massOf(bin, centres) >= minMass) centres.push(bin);
     }
     if (centres.length >= n) break;
   }
