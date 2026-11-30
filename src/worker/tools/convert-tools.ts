@@ -1,4 +1,6 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, rgb } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import monoFontUrl from '../../assets/fonts/DejaVuSansMono-subset.ttf?url';
 import * as pdfjsLib from 'pdfjs-dist';
 import JSZip from 'jszip';
 import { OffscreenCanvasFactory, loadBitmap } from '../utils';
@@ -526,6 +528,13 @@ const PAGE_SIZES: Record<string, [number, number]> = {
   a3: [841.89, 1190.55],
 };
 
+/** Replaces each tab with spaces up to the next multiple of four columns. */
+function expandTabs(line: string): string {
+  let out = '';
+  for (const ch of line) out += ch === '\t' ? ' '.repeat(4 - (out.length % 4)) : ch;
+  return out;
+}
+
 async function textToPdf(
   buffers: ArrayBuffer[],
   fileNames: string[],
@@ -543,22 +552,34 @@ async function textToPdf(
   const lineH = fontSize * lineHeightMul;
   const usableW = pageW - margin * 2;
 
-  // Read source text
+  // Read source text. Windows line endings and tabs would otherwise reach the
+  // font as characters it has no glyph for.
   const decoder = new TextDecoder('utf-8', { fatal: false });
-  const rawText = decoder.decode(buffers[0]);
+  const rawText = decoder.decode(buffers[0]).replace(/\r\n?/g, '\n');
 
   onProgress(10);
 
+  // The standard PDF fonts only cover Latin-1 and throw on anything else (ş, ğ, Ω, Ж), so
+  // embed a monospaced Unicode font: a 108 KB subset with Latin and Latin Extended (Turkish,
+  // Polish, Czech...), Greek, Cyrillic, currency, arrows, maths and box drawing. It is a plain
+  // TTF because fontkit's subsetter fails on WOFF2.
   const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Courier);
+  doc.registerFontkit(fontkit);
+  const fontBytes = await (await fetch(monoFontUrl)).arrayBuffer();
+  const font = await doc.embedFont(fontBytes, { subset: true });
+  const supported = new Set(font.getCharacterSet());
 
-  // Measure character width at given size (Courier is monospace: all chars same width)
+  // Characters the font has no glyph for (CJK, emoji) print as "?" rather than failing the file.
+  const printable = (line: string) =>
+    Array.from(expandTabs(line), (ch) => (supported.has(ch.codePointAt(0)!) ? ch : '?')).join('');
+
+  // Measure character width at given size (monospace: all chars same width)
   const charW = font.widthOfTextAtSize('M', fontSize);
   const charsPerLine = Math.max(1, Math.floor(usableW / charW));
 
   // Word-wrap: split long lines, keep short ones
   const wrappedLines: string[] = [];
-  for (const rawLine of rawText.split('\n')) {
+  for (const rawLine of rawText.split('\n').map(printable)) {
     if (rawLine.length === 0) {
       wrappedLines.push('');
       continue;
