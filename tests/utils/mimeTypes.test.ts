@@ -44,4 +44,42 @@ describe('isFileTypeAllowed', () => {
   it('accepts jpeg when the accept list only mentions .jpg', () => {
     expect(isFileTypeAllowed(fileOfType('image/jpeg', 'a.jpg'), '.jpg')).toBe(true);
   });
+
+  // Regression: these accept lists had no MIME mapping, so every file with a
+  // known type was rejected and Create ZIP, Extract ZIP, File Hash and Text to
+  // PDF could not be given a file at all.
+  it('accepts anything when the tool takes any file', () => {
+    expect(isFileTypeAllowed(fileOfType('text/plain', 'notes.txt'), '*')).toBe(true);
+    expect(isFileTypeAllowed(fileOfType('application/pdf', 'a.pdf'), '*/*')).toBe(true);
+  });
+
+  it('accepts a .zip however the browser labels it', () => {
+    expect(isFileTypeAllowed(fileOfType('application/zip', 'a.zip'), '.zip')).toBe(true);
+    expect(isFileTypeAllowed(fileOfType('application/x-zip-compressed', 'a.zip'), '.zip')).toBe(
+      true
+    );
+  });
+
+  it('accepts text, markdown and csv for Text to PDF', () => {
+    const accept = '.txt,.md,.text,.markdown,.csv';
+    expect(isFileTypeAllowed(fileOfType('text/plain', 'a.txt'), accept)).toBe(true);
+    expect(isFileTypeAllowed(fileOfType('text/markdown', 'a.md'), accept)).toBe(true);
+    expect(isFileTypeAllowed(fileOfType('text/csv', 'a.csv'), accept)).toBe(true);
+  });
+
+  it('accepts AVIF and HEIC images the image tools advertise', () => {
+    const accept = '.png,.jpg,.avif,.heic,.heif';
+    expect(isFileTypeAllowed(fileOfType('image/avif', 'a.avif'), accept)).toBe(true);
+    expect(isFileTypeAllowed(fileOfType('image/heic', 'a.heic'), accept)).toBe(true);
+    expect(isFileTypeAllowed(fileOfType('image/heif', 'a.heif'), accept)).toBe(true);
+  });
+
+  it('trusts the extension when the browser reports a different MIME type', () => {
+    expect(isFileTypeAllowed(fileOfType('application/octet-stream', 'a.heic'), '.heic')).toBe(true);
+  });
+
+  it('still rejects a file that matches neither extension nor MIME type', () => {
+    expect(isFileTypeAllowed(fileOfType('image/png', 'a.png'), '.zip')).toBe(false);
+    expect(isFileTypeAllowed(fileOfType('text/plain', 'a.txt'), '.pdf')).toBe(false);
+  });
 });

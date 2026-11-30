@@ -17,6 +17,16 @@ const faviconGenerator: Tool = {
   maxWarnBytes: 20 * 1024 * 1024,
   options: [
     {
+      id: 'fit',
+      label: 'Non-square image',
+      type: 'select',
+      options: [
+        { value: 'contain', label: 'Fit whole image (transparent padding)' },
+        { value: 'cover', label: 'Fill the square (crop the edges)' },
+      ],
+      defaultValue: 'contain',
+    },
+    {
       id: 'format',
       label: 'Output Format',
       type: 'select',

@@ -2,6 +2,7 @@ import type { WorkerRequest, WorkerResponse } from '../types';
 import { getToolById } from '../tools/registry';
 import { validateToolOptions } from '../tools/optionsSchema';
 import { readResult, deleteResult } from './opfs';
+import { prepareFiles } from './svgRaster';
 
 type ProgressCallback = (percent: number) => void;
 
@@ -156,11 +157,12 @@ export async function runTool(
   options: Record<string, unknown>,
   onProgress: ProgressCallback
 ): Promise<ToolOutput> {
+  const checked = checkedOptions(toolId, options);
   const request: WorkerRequest = {
     id: String(++idCounter),
     toolId,
-    files,
-    options: checkedOptions(toolId, options),
+    files: await prepareFiles(toolId, files, checked),
+    options: checked,
   };
   return dispatchToWorker(getWorker(0), request, onProgress);
 }
@@ -176,6 +178,7 @@ export async function runToolBatch(
   if (total === 0) return [];
 
   const validated = checkedOptions(toolId, options);
+  files = await prepareFiles(toolId, files, validated);
 
   // Distribute files round-robin across pool workers
   const workerCount = Math.min(POOL_SIZE, total);

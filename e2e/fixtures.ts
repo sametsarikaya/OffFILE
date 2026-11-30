@@ -19,7 +19,7 @@ function crc32(buf: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function chunk(type: string, data: Buffer): Buffer {
+export function chunk(type: string, data: Buffer): Buffer {
   const length = Buffer.alloc(4);
   length.writeUInt32BE(data.length);
   const typed = Buffer.concat([Buffer.from(type, 'latin1'), data]);
@@ -27,6 +27,8 @@ function chunk(type: string, data: Buffer): Buffer {
   crc.writeUInt32BE(crc32(typed));
   return Buffer.concat([length, typed, crc]);
 }
+
+export const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /**
  * Encodes a real 8-bit RGBA PNG. Browsers reject hand-trimmed base64 blobs, so
@@ -55,7 +57,7 @@ export function makePng(width = 8, height = 8): Buffer {
   ihdr[12] = 0; // no interlace
 
   return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    PNG_SIGNATURE,
     chunk('IHDR', ihdr),
     chunk('IDAT', deflateSync(raw)),
     chunk('IEND', Buffer.alloc(0)),

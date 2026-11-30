@@ -1,7 +1,9 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, rgb } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import monoFontUrl from '../../assets/fonts/DejaVuSansMono-subset.ttf?url';
 import * as pdfjsLib from 'pdfjs-dist';
 import JSZip from 'jszip';
-import { OffscreenCanvasFactory, loadBitmap } from '../utils';
+import { OffscreenCanvasFactory, loadBitmap, canvasToBlob, jpegOrientation } from '../utils';
 import { generateQR } from './qr-generator';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
@@ -69,6 +71,9 @@ function parsePageRanges(input: string, total: number): number[] {
   return [...pages].sort((a, b) => a - b);
 }
 
+/** Longest side, in pixels, a rendered PDF page may have. */
+const MAX_RENDER_SIDE = 8000;
+
 async function pdfToImage(
   buffers: ArrayBuffer[],
   fileNames: string[],
@@ -78,7 +83,8 @@ async function pdfToImage(
   const format = (options.format as string) || 'image/png';
   const ext = format === 'image/jpeg' ? 'jpg' : 'png';
   const quality = format === 'image/jpeg' ? 0.92 : 1;
-  const SCALE = 1.5;
+  // pdf.js draws at 72 dpi when the scale is 1. The default used to be a fixed 1.5 (108 dpi).
+  const dpi = Number(options.resolution) || 150;
 
   onProgress(5);
   const pdfDoc = await pdfjsLib.getDocument({
@@ -97,7 +103,10 @@ async function pdfToImage(
 
   const renderPage = async (pageNum: number) => {
     const page = await pdfDoc.getPage(pageNum);
-    const viewport = page.getViewport({ scale: SCALE });
+    const natural = page.getViewport({ scale: 1 });
+    // Browsers refuse canvases past ~16k pixels a side; a poster at 300 dpi would hit that.
+    const scale = Math.min(dpi / 72, MAX_RENDER_SIDE / Math.max(natural.width, natural.height));
+    const viewport = page.getViewport({ scale });
     const canvas = new OffscreenCanvas(Math.round(viewport.width), Math.round(viewport.height));
     const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
     ctx.fillStyle = '#ffffff';
@@ -159,6 +168,38 @@ async function pdfToText(
   return { buffer, filename: `${base}_text.txt`, mime: 'text/plain' };
 }
 
+/**
+ * Puts an image into the PDF. JPEGs and PNGs go in as they are, so a 1.5 MB photo
+ * stays about 1.5 MB (it used to be decoded and stored as a raw bitmap: 5x bigger).
+ * Anything else, and a JPEG stored turned (EXIF orientation, i.e. most phone
+ * photos), is drawn on a canvas first so it ends up the right way up.
+ */
+async function embedImage(doc: PDFDocument, buffer: ArrayBuffer, mime: string | undefined) {
+  const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+  const isJpeg = head[0] === 0xff && head[1] === 0xd8;
+  const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+
+  if (isJpeg && jpegOrientation(buffer) === 1) return doc.embedJpg(buffer);
+  if (isPng) {
+    try {
+      return await doc.embedPng(buffer);
+    } catch {
+      // An unusual PNG variant pdf-lib cannot read: fall through to the canvas.
+    }
+  }
+
+  const bitmap = await loadBitmap(buffer, mime || 'image/jpeg');
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  // Photos (JPEG, AVIF, HEIC) stay JPEG; formats that may carry transparency stay PNG.
+  const photo = isJpeg || /avif|heic|heif/.test(mime ?? '');
+  const blob = photo
+    ? await canvasToBlob(canvas, 'image/jpeg', 0.92)
+    : await canvas.convertToBlob({ type: 'image/png' });
+  return photo ? doc.embedJpg(await blob.arrayBuffer()) : doc.embedPng(await blob.arrayBuffer());
+}
+
 async function imageToPdf(
   buffers: ArrayBuffer[],
   fileNames: string[],
@@ -173,16 +214,8 @@ async function imageToPdf(
   };
   const doc = await PDFDocument.create();
   for (let i = 0; i < buffers.length; i++) {
-    const mime = fileMimes[i] || 'image/jpeg';
-    const bitmap = await loadBitmap(buffers[i], mime);
-    const iw = bitmap.width,
-      ih = bitmap.height;
-    const canvas = new OffscreenCanvas(iw, ih);
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    const pngBlob = await canvas.convertToBlob({ type: 'image/png' });
-    const pngBuf = await pngBlob.arrayBuffer();
-    const img = await doc.embedPng(pngBuf);
+    const img = await embedImage(doc, buffers[i], fileMimes[i]);
+    const { width: iw, height: ih } = img.size();
     let page;
     if (pageSize === 'fit') {
       page = doc.addPage([iw, ih]);
@@ -256,28 +289,17 @@ async function svgToPng(
   const scale = Math.max(1, Math.min(4, Number(options.scale) || 2));
   onProgress(20);
 
-  const svgText = new TextDecoder().decode(buffers[0]);
-  const blob = new Blob([svgText], { type: 'image/svg+xml' });
-
+  // The main thread already drew the SVG at `scale` (see svgRaster.ts); this is its PNG.
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(blob);
+    bitmap = await createImageBitmap(new Blob([buffers[0]], { type: 'image/png' }));
   } catch {
-    throw new Error(
-      'Failed to load SVG. Ensure it has valid width/height attributes and is well-formed XML.'
-    );
-  }
-
-  if (bitmap.width === 0 || bitmap.height === 0) {
-    bitmap.close();
-    throw new Error(
-      'SVG has no intrinsic dimensions. Add width and height attributes to the <svg> root element.'
-    );
+    throw new Error('Failed to load SVG. Make sure it is well-formed XML with an <svg> root.');
   }
 
   onProgress(50);
-  const w = Math.round(bitmap.width * scale);
-  const h = Math.round(bitmap.height * scale);
+  const w = bitmap.width;
+  const h = bitmap.height;
   const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext('2d')!;
 
@@ -295,7 +317,7 @@ async function svgToPng(
   const buffer = await outBlob.arrayBuffer();
   onProgress(100);
 
-  const base = fileNames[0].replace(/\.svg$/i, '');
+  const base = fileNames[0].replace(/\.[^.]+$/, '');
   return { buffer, filename: `${base}@${scale}x.${ext}`, mime: format };
 }
 
@@ -373,8 +395,10 @@ async function qrCode(
   // Draw QR on OffscreenCanvas with quiet zone (4 modules on each side)
   const quiet = 4;
   const totalMod = modules + quiet * 2;
-  const cellPx = Math.max(1, Math.floor(outputSize / totalMod));
-  const canvasSize = totalMod * cellPx;
+  // The image is exactly outputSize square. Module edges are rounded to whole pixels, so
+  // modules differ by at most one pixel (it used to round the module size down: 492px for 512).
+  const canvasSize = outputSize;
+  const edge = (i: number) => Math.round((i * canvasSize) / totalMod);
 
   const canvas = new OffscreenCanvas(canvasSize, canvasSize);
   const ctx = canvas.getContext('2d')!;
@@ -386,7 +410,9 @@ async function qrCode(
   for (let r = 0; r < modules; r++) {
     for (let c = 0; c < modules; c++) {
       if (matrix[r][c]) {
-        ctx.fillRect((quiet + c) * cellPx, (quiet + r) * cellPx, cellPx, cellPx);
+        const x = edge(quiet + c);
+        const y = edge(quiet + r);
+        ctx.fillRect(x, y, edge(quiet + c + 1) - x, edge(quiet + r + 1) - y);
       }
     }
   }
@@ -537,6 +563,13 @@ const PAGE_SIZES: Record<string, [number, number]> = {
   a3: [841.89, 1190.55],
 };
 
+/** Replaces each tab with spaces up to the next multiple of four columns. */
+function expandTabs(line: string): string {
+  let out = '';
+  for (const ch of line) out += ch === '\t' ? ' '.repeat(4 - (out.length % 4)) : ch;
+  return out;
+}
+
 async function textToPdf(
   buffers: ArrayBuffer[],
   fileNames: string[],
@@ -554,22 +587,34 @@ async function textToPdf(
   const lineH = fontSize * lineHeightMul;
   const usableW = pageW - margin * 2;
 
-  // Read source text
+  // Read source text. Windows line endings and tabs would otherwise reach the
+  // font as characters it has no glyph for.
   const decoder = new TextDecoder('utf-8', { fatal: false });
-  const rawText = decoder.decode(buffers[0]);
+  const rawText = decoder.decode(buffers[0]).replace(/\r\n?/g, '\n');
 
   onProgress(10);
 
+  // The standard PDF fonts only cover Latin-1 and throw on anything else (ş, ğ, Ω, Ж), so
+  // embed a monospaced Unicode font: a 108 KB subset with Latin and Latin Extended (Turkish,
+  // Polish, Czech...), Greek, Cyrillic, currency, arrows, maths and box drawing. It is a plain
+  // TTF because fontkit's subsetter fails on WOFF2.
   const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Courier);
+  doc.registerFontkit(fontkit);
+  const fontBytes = await (await fetch(monoFontUrl)).arrayBuffer();
+  const font = await doc.embedFont(fontBytes, { subset: true });
+  const supported = new Set(font.getCharacterSet());
 
-  // Measure character width at given size (Courier is monospace: all chars same width)
+  // Characters the font has no glyph for (CJK, emoji) print as "?" rather than failing the file.
+  const printable = (line: string) =>
+    Array.from(expandTabs(line), (ch) => (supported.has(ch.codePointAt(0)!) ? ch : '?')).join('');
+
+  // Measure character width at given size (monospace: all chars same width)
   const charW = font.widthOfTextAtSize('M', fontSize);
   const charsPerLine = Math.max(1, Math.floor(usableW / charW));
 
   // Word-wrap: split long lines, keep short ones
   const wrappedLines: string[] = [];
-  for (const rawLine of rawText.split('\n')) {
+  for (const rawLine of rawText.split('\n').map(printable)) {
     if (rawLine.length === 0) {
       wrappedLines.push('');
       continue;
@@ -644,6 +689,9 @@ async function faviconGenerator(
   const ext = fmt === 'image/webp' ? 'webp' : 'png';
   const sizeSet = String(options.includeSizes || 'standard');
   const sizes = SIZE_SETS[sizeSet] ?? SIZE_SETS.standard;
+  // 'contain' pads a non-square source with transparency; 'cover' crops it to fill the square.
+  // Either way the picture keeps its proportions: it used to be stretched to a square.
+  const cover = String(options.fit || 'contain') === 'cover';
 
   // Load source image as ImageBitmap
   const mime = fileMimes[0] || 'image/png';
@@ -659,7 +707,13 @@ async function faviconGenerator(
     const size = sizes[i];
     const canvas = new OffscreenCanvas(size, size);
     const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(bitmap, 0, 0, size, size);
+    ctx.imageSmoothingQuality = 'high';
+    const ratio = cover
+      ? Math.max(size / bitmap.width, size / bitmap.height)
+      : Math.min(size / bitmap.width, size / bitmap.height);
+    const dw = bitmap.width * ratio;
+    const dh = bitmap.height * ratio;
+    ctx.drawImage(bitmap, (size - dw) / 2, (size - dh) / 2, dw, dh);
     const blob = await canvas.convertToBlob({ type: fmt, quality: 0.95 });
     const buf = await blob.arrayBuffer();
 

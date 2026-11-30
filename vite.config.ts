@@ -22,7 +22,7 @@ export default defineConfig({
       workbox: {
         // Fonts are bundled now, so there is nothing to cache from a third
         // party and no runtime rules are needed - precaching covers everything.
-        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,ttf,webmanifest}'],
         // pdfjs and jspdf push the precache over the 2 MB default.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
