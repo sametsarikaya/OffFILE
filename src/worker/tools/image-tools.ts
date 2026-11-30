@@ -1,4 +1,4 @@
-import { loadBitmap, bitmapToBuffer, outMime, outExt } from '../utils';
+import { loadBitmap, bitmapToBuffer, canvasToBlob, outMime, outExt } from '../utils';
 
 type ProgressFn = (p: number) => void;
 interface ProcessResult {
@@ -91,6 +91,17 @@ async function imageCompress(
   bitmap.close();
   onProgress(100);
   const base = fileNames[0].replace(/\.[^.]+$/, '');
+
+  // "Compress" must not hand back a bigger file. PNG is lossless, so re-encoding a
+  // photo as PNG (or an already-small file at any format) can grow it; keep the original then.
+  if (buffer.byteLength >= buffers[0].byteLength) {
+    const ext = /\.([^.]+)$/.exec(fileNames[0])?.[1] ?? outExt(format);
+    return {
+      buffer: buffers[0].slice(0),
+      filename: `${base}_compressed.${ext}`,
+      mime: fileMimes[0] || 'application/octet-stream',
+    };
+  }
   return { buffer, filename: `${base}_compressed.${outExt(format)}`, mime: format };
 }
 
@@ -117,7 +128,7 @@ async function imageResize(
   bitmap.close();
   onProgress(80);
   const mime = outMime(fileMimes[0]);
-  const blob = await canvas.convertToBlob({ type: mime, quality: 0.92 });
+  const blob = await canvasToBlob(canvas, mime, 0.92);
   const buffer = await blob.arrayBuffer();
   onProgress(100);
   const ext = outExt(mime);
@@ -149,7 +160,7 @@ async function imageRotate(
   bitmap.close();
   onProgress(80);
   const mime = outMime(fileMimes[0]);
-  const blob = await canvas.convertToBlob({ type: mime, quality: 0.92 });
+  const blob = await canvasToBlob(canvas, mime, 0.92);
   const buffer = await blob.arrayBuffer();
   onProgress(100);
   const base = fileNames[0].replace(/\.[^.]+$/, '');
@@ -183,7 +194,7 @@ async function imageFlip(
   bitmap.close();
   onProgress(80);
   const mime = outMime(fileMimes[0]);
-  const blob = await canvas.convertToBlob({ type: mime, quality: 0.92 });
+  const blob = await canvasToBlob(canvas, mime, 0.92);
   const buffer = await blob.arrayBuffer();
   onProgress(100);
   const base = fileNames[0].replace(/\.[^.]+$/, '');
@@ -223,7 +234,7 @@ async function imageWatermark(
   ctx.restore();
   onProgress(80);
   const mime = outMime(fileMimes[0]);
-  const blob = await canvas.convertToBlob({ type: mime, quality: 0.92 });
+  const blob = await canvasToBlob(canvas, mime, 0.92);
   const buffer = await blob.arrayBuffer();
   onProgress(100);
   const base = fileNames[0].replace(/\.[^.]+$/, '');
@@ -342,7 +353,7 @@ async function imageFilters(
   ctx.putImageData(imageData, 0, 0);
   onProgress(80);
   const mime = outMime(fileMimes[0]);
-  const blob = await canvas.convertToBlob({ type: mime, quality: 0.92 });
+  const blob = await canvasToBlob(canvas, mime, 0.92);
   const buffer = await blob.arrayBuffer();
   onProgress(100);
   const base = fileNames[0].replace(/\.[^.]+$/, '');
@@ -385,7 +396,7 @@ async function imageGrayscale(
   bitmap.close();
   onProgress(80);
   const mime = outMime(fileMimes[0]);
-  const blob = await canvas.convertToBlob({ type: mime, quality: 0.95 });
+  const blob = await canvasToBlob(canvas, mime, 0.95);
   const buffer = await blob.arrayBuffer();
   onProgress(100);
   const base = fileNames[0].replace(/\.[^.]+$/, '');
@@ -499,7 +510,7 @@ async function imageCrop(
   bitmap.close();
   onProgress(80);
   const mime = outMime(fileMimes[0]);
-  const blob = await canvas.convertToBlob({ type: mime, quality: 0.95 });
+  const blob = await canvasToBlob(canvas, mime, 0.95);
   const buffer = await blob.arrayBuffer();
   onProgress(100);
   const base = fileNames[0].replace(/\.[^.]+$/, '');

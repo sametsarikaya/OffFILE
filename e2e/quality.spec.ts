@@ -201,3 +201,89 @@ test.describe('Compress PDF (rasterise)', () => {
     expect(await pdfText(out)).toContain('Chapter 2'); // still real text, not a picture
   });
 });
+
+/** Builds an image in the browser (the repo carries no binary fixtures). */
+async function makeImage(
+  page: Page,
+  kind: 'transparent-png' | 'noise-jpeg',
+  name: string
+): Promise<Upload> {
+  await page.goto('/');
+  const b64 = await page.evaluate(async (k) => {
+    const c = document.createElement('canvas');
+    c.width = 400;
+    c.height = 300;
+    const ctx = c.getContext('2d')!;
+    if (k === 'transparent-png') {
+      ctx.fillStyle = '#ff5000';
+      ctx.beginPath();
+      ctx.arc(200, 150, 100, 0, Math.PI * 2);
+      ctx.fill(); // corners stay fully transparent
+    } else {
+      const img = ctx.createImageData(400, 300);
+      for (let i = 0; i < img.data.length; i += 4) {
+        img.data[i] = Math.random() * 255;
+        img.data[i + 1] = Math.random() * 255;
+        img.data[i + 2] = Math.random() * 255;
+        img.data[i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+    }
+    const blob: Blob = await new Promise((r) =>
+      c.toBlob((b) => r(b!), k === 'noise-jpeg' ? 'image/jpeg' : 'image/png', 0.9)
+    );
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let s = '';
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s);
+  }, kind);
+  return {
+    name,
+    mimeType: kind === 'noise-jpeg' ? 'image/jpeg' : 'image/png',
+    buffer: Buffer.from(b64, 'base64'),
+  };
+}
+
+/** Decodes an image in the browser and returns the RGBA of one pixel. */
+async function pixelAt(page: Page, image: Buffer, mime: string, x: number, y: number) {
+  return page.evaluate(
+    async ({ b64, mime, x, y }) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const bmp = await createImageBitmap(new Blob([bytes], { type: mime }));
+      const c = document.createElement('canvas');
+      c.width = bmp.width;
+      c.height = bmp.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(bmp, 0, 0);
+      return Array.from(ctx.getImageData(x, y, 1, 1).data);
+    },
+    { b64: image.toString('base64'), mime, x, y }
+  );
+}
+
+test.describe('transparency and size', () => {
+  test('a transparent PNG converted to JPEG gets a white background, not black', async ({
+    page,
+  }) => {
+    const source = await makeImage(page, 'transparent-png', 'cutout.png');
+    const out = await runTool(page, 'image-convert', [source], async () => {
+      await page.selectOption('#opt-format', 'image/jpeg');
+    });
+    const [r, g, b] = await pixelAt(page, out, 'image/jpeg', 3, 3);
+    expect(Math.min(r, g, b)).toBeGreaterThan(240); // used to be (0, 0, 0)
+    const [cr, cg, cb] = await pixelAt(page, out, 'image/jpeg', 200, 150);
+    expect(cr).toBeGreaterThan(200); // the artwork itself is untouched
+    expect(cb).toBeLessThan(80);
+    void cg;
+  });
+
+  test('Image Compress never returns a bigger file than it was given', async ({ page }) => {
+    const source = await makeImage(page, 'noise-jpeg', 'noise.jpg');
+    // Lossless PNG of noise is several times the size of the JPEG it came from.
+    const out = await runTool(page, 'image-compress', [source], async () => {
+      await page.selectOption('#opt-format', 'image/png');
+    });
+    expect(out.length).toBeLessThanOrEqual(source.buffer.length);
+    expect(out.subarray(0, 2).toString('hex')).toBe('ffd8'); // original JPEG kept, not a PNG
+  });
+});
