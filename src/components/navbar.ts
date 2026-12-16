@@ -18,6 +18,7 @@ export function createNavbar(options: NavbarOptions = {}): HTMLElement {
 
   const hash = window.location.hash || '#/';
   const currentToolId = hash.startsWith('#/tool/') ? hash.replace('#/tool/', '') : null;
+  const isUniversal = hash.startsWith('#/universal');
   const activeCategoryId = currentToolId
     ? categories.find((cat) => getToolsByCategory(cat.id).some((tool) => tool.id === currentToolId))?.id ?? null
     : null;
@@ -77,6 +78,10 @@ export function createNavbar(options: NavbarOptions = {}): HTMLElement {
 
       <!-- Actions -->
       <div class="navbar__actions">
+        <div class="mode-switch" role="group" aria-label="Interface mode">
+          <a class="mode-switch__btn" href="#/universal" aria-pressed="${isUniversal}">Universal</a>
+          <a class="mode-switch__btn" href="#/" aria-pressed="${!isUniversal}">Tools</a>
+        </div>
         <button class="navbar__theme-btn" id="theme-toggle-btn" type="button" aria-label="Change theme" aria-pressed="false">
           <!-- Moon: visible in light mode → click to go dark -->
           <svg class="navbar__theme-icon navbar__theme-icon--moon" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

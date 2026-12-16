@@ -8,6 +8,7 @@ import { getAllTools, getToolById, getToolsByCategory, categories } from './tool
 import { runTool, runToolBatch, cancelCurrentTool } from './worker/workerClient';
 import { escapeHtml } from './utils/escapeHtml';
 import { getFavoriteIds, isFavorite, toggleFavorite } from './utils/favorites';
+import { mountBench } from './components/bench';
 import { recordRecentTool, getRecentToolIds } from './utils/recentTools';
 import type { Tool } from './types';
 import JSZip from 'jszip';
@@ -35,7 +36,9 @@ function handleRoute(): void {
   callDownloadCleanup();
 
   const render = () => {
-    if (hash.startsWith('#/tool/')) {
+    if (hash.startsWith('#/universal')) {
+      renderUniversalPage();
+    } else if (hash.startsWith('#/tool/')) {
       const toolId = hash.replace('#/tool/', '');
       renderToolPage(toolId);
     } else {
@@ -442,7 +445,7 @@ function renderToolPage(toolId: string): void {
     } else if (e.key === 'Enter' && !isInputFocused()) {
       const processBtn = document.getElementById('process-btn') as HTMLButtonElement | null;
       processBtn?.click();
-    } else if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !isInputFocused()) {
+    } else if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !isInputFocused() && !tool.bench) {
       // Ctrl/Cmd+Z → Start Over (return to drop zone)
       e.preventDefault();
       renderDropState(tool, workArea);
@@ -451,7 +454,41 @@ function renderToolPage(toolId: string): void {
   document.addEventListener('keydown', onKeyDown);
   window.addEventListener('hashchange', () => document.removeEventListener('keydown', onKeyDown), { once: true });
 
-  renderDropState(tool, workArea);
+  if (tool.bench) {
+    downloadCleanup = mountBench(workArea, { spec: tool.bench, color: tool.color, onDone: () => recordRecentTool(tool.id) });
+  } else {
+    renderDropState(tool, workArea);
+  }
+}
+
+function renderUniversalPage(): void {
+  app.innerHTML = '';
+  app.appendChild(
+    createNavbar({
+      searchPlaceholder: `Search in ${getAllTools().length} tools...`,
+      onSearchInput: (query) => { window.location.hash = buildHomeHash(query); },
+    })
+  );
+  const main = document.createElement('main');
+  main.className = 'main-content';
+  const container = document.createElement('div');
+  container.className = 'container';
+  const page = document.createElement('div');
+  page.className = 'tool-page';
+  page.innerHTML = `
+    <div class="tool-header">
+      <div class="tool-header__info">
+        <h1 class="tool-header__title">Drop anything.</h1>
+        <p class="tool-header__desc">One screen for every file. We detect the format, you pick the target, you see the result before you download.</p>
+      </div>
+    </div>`;
+  const workArea = document.createElement('div');
+  workArea.id = 'work-area';
+  page.appendChild(workArea);
+  container.appendChild(page);
+  main.appendChild(container);
+  app.appendChild(main);
+  downloadCleanup = mountBench(workArea, { spec: null, color: '#04b8ff' });
 }
 
 /* ---- Per-page state ---- */
