@@ -52,13 +52,14 @@ export function createDropZone(config: DropZoneConfig): HTMLElement {
   zone.setAttribute('role', 'group');
   zone.setAttribute('aria-label', 'Upload files - drag and drop, or use the button');
 
+  const types = acceptedTypes.split(',').map((s) => s.trim());
+  // Engine tools accept hundreds of extensions; listing them all fills a phone screen.
   const accepts =
     acceptedTypes === '*/*'
       ? 'Any file type'
-      : acceptedTypes
-          .split(',')
-          .map((s) => s.trim())
-          .join(', ');
+      : types.length > 12
+        ? `${types.slice(0, 8).join(', ')} and ${types.length - 8} more`
+        : types.join(', ');
 
   zone.innerHTML = `
     <div class="dropzone__body">
