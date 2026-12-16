@@ -30,7 +30,10 @@ export async function runSingle(session: ToolSession): Promise<void> {
 
   try {
     await delay(PROGRESS_SETTLE_MS);
-    const result = await runTool(tool.id, files, options, updateProgress);
+    // Tools with their own engines run outside the shared worker
+    const result = tool.process
+      ? await tool.process(files, options, updateProgress)
+      : await runTool(tool.id, files, options, updateProgress);
 
     if (tool.resultType === 'color-palette-json') {
       void showColorPaletteResult(workArea, result.blob, () => renderDropState(session)).catch(

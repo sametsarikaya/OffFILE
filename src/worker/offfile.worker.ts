@@ -20,7 +20,6 @@ const PDF_TOOLS = new Set([
 ]);
 
 const IMAGE_TOOLS = new Set([
-  'image-convert',
   'image-compress',
   'image-resize',
   'image-rotate',
@@ -36,19 +35,7 @@ const IMAGE_TOOLS = new Set([
   'color-palette',
 ]);
 
-const CONVERT_TOOLS = new Set([
-  'pdf-to-image',
-  'pdf-to-text',
-  'image-to-pdf',
-  'image-to-base64',
-  'svg-to-png',
-  'create-zip',
-  'extract-zip',
-  'qr-code',
-  'file-hash',
-  'text-to-pdf',
-  'favicon-generator',
-]);
+const CONVERT_TOOLS = new Set(['image-to-base64', 'qr-code', 'file-hash', 'favicon-generator']);
 
 /* ---- Message handler ---- */
 

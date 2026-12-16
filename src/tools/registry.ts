@@ -43,6 +43,16 @@ import qrCode from './convert/qrCode';
 import fileHash from './convert/fileHash';
 import textToPdf from './convert/textToPdf';
 import faviconGenerator from './convert/faviconGenerator';
+import {
+  audioConvert,
+  videoConvert,
+  documentConvert,
+  fontConvert,
+  modelConvert,
+  dataConvert,
+  subtitleConvert,
+  geoConvert,
+} from './engine/categoryTools';
 
 const tools: Tool[] = [
   // PDF
@@ -86,6 +96,14 @@ const tools: Tool[] = [
   fileHash,
   textToPdf,
   faviconGenerator,
+  audioConvert,
+  videoConvert,
+  documentConvert,
+  fontConvert,
+  modelConvert,
+  dataConvert,
+  subtitleConvert,
+  geoConvert,
 ];
 
 export function getAllTools(): Tool[] {

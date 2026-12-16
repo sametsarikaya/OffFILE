@@ -77,7 +77,10 @@ const tools = getAllTools();
 
 describe('tool option contract', () => {
   it('routes every registered tool to a worker handler', () => {
-    const unrouted = tools.filter((t) => workerHandlerFor(t.id) === null).map((t) => t.id);
+    // Engine tools (bench or process) convert on the main thread, outside the worker.
+    const unrouted = tools
+      .filter((t) => !t.bench && !t.process && workerHandlerFor(t.id) === null)
+      .map((t) => t.id);
     expect(unrouted, 'tools with no worker case').toEqual([]);
   });
 

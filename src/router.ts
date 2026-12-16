@@ -1,5 +1,6 @@
 import { renderHome } from './pages/home';
 import { renderToolPage } from './pages/toolPage';
+import { renderUniversalPage } from './pages/universalPage';
 import { releaseActiveSession } from './pages/toolSession';
 import { focusHeading } from './utils/a11y';
 
@@ -44,7 +45,9 @@ function handleRoute(): void {
 }
 
 function renderRoute(hash: string): void {
-  if (hash.startsWith(TOOL_ROUTE_PREFIX)) {
+  if (hash.startsWith('#/universal')) {
+    renderUniversalPage(app);
+  } else if (hash.startsWith(TOOL_ROUTE_PREFIX)) {
     renderToolPage(app, hash.slice(TOOL_ROUTE_PREFIX.length));
   } else {
     renderHome(app);

@@ -8,7 +8,7 @@
  */
 
 /** Tools that decode their input into a bitmap, and so cannot take an SVG as is. */
-const SVG_RASTER_TOOLS = new Set(['svg-to-png', 'image-convert', 'favicon-generator']);
+const SVG_RASTER_TOOLS = new Set(['favicon-generator']);
 
 /** Longest side, in pixels, of an SVG handed to the favicon generator (its biggest icon is 512). */
 const FAVICON_SOURCE_SIDE = 1024;
@@ -66,19 +66,10 @@ export async function rasterizeSvg(
 }
 
 /** Swaps every SVG in `files` for a PNG when the tool cannot decode SVG itself. */
-export function prepareFiles(
-  toolId: string,
-  files: File[],
-  options: Record<string, unknown>
-): Promise<File[]> {
+export function prepareFiles(toolId: string, files: File[]): Promise<File[]> {
   if (!SVG_RASTER_TOOLS.has(toolId)) return Promise.resolve(files);
 
-  const rasterOptions =
-    toolId === 'svg-to-png'
-      ? { scale: Math.max(1, Math.min(4, Number(options.scale) || 2)) }
-      : toolId === 'favicon-generator'
-        ? { longSide: FAVICON_SOURCE_SIDE }
-        : {};
+  const rasterOptions = { longSide: FAVICON_SOURCE_SIDE };
 
   return Promise.all(files.map((f) => (isSvgFile(f) ? rasterizeSvg(f, rasterOptions) : f)));
 }

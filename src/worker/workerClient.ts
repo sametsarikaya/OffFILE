@@ -1,4 +1,5 @@
 import type { WorkerRequest, WorkerResponse } from '../types';
+import { cancelEngine } from '../tools/engine/engine';
 import { getToolById } from '../tools/registry';
 import { validateToolOptions } from '../tools/optionsSchema';
 import { readResult, deleteResult } from './opfs';
@@ -95,6 +96,7 @@ function getWorker(index: number): Worker {
 }
 
 export function cancelCurrentTool(): void {
+  cancelEngine();
   for (const w of pool) {
     w.terminate();
     pendingByWorker.get(w)?.forEach((req) => req.reject(new Error('Cancelled')));
@@ -161,7 +163,7 @@ export async function runTool(
   const request: WorkerRequest = {
     id: String(++idCounter),
     toolId,
-    files: await prepareFiles(toolId, files, checked),
+    files: await prepareFiles(toolId, files),
     options: checked,
   };
   return dispatchToWorker(getWorker(0), request, onProgress);
@@ -178,7 +180,7 @@ export async function runToolBatch(
   if (total === 0) return [];
 
   const validated = checkedOptions(toolId, options);
-  files = await prepareFiles(toolId, files, validated);
+  files = await prepareFiles(toolId, files);
 
   // Distribute files round-robin across pool workers
   const workerCount = Math.min(POOL_SIZE, total);

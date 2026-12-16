@@ -26,6 +26,19 @@ export default defineConfig({
         // pdfjs and jspdf push the precache over the 2 MB default.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
+        // Converter engines (tens of MB) are fetched on first use, never precached.
+        globIgnores: ['engines/**'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/engines\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'converter-engines',
+              expiration: { maxEntries: 120, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+        ],
       },
       manifest: {
         name: 'OffFile - Privacy-First File Tools',

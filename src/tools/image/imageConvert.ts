@@ -1,9 +1,10 @@
-import type { Tool } from '../../types';
+import { createEngineTool } from '../engine/engineTool';
 
-const imageConvert: Tool = {
+export default createEngineTool({
   id: 'image-convert',
   title: 'Convert Image',
-  description: 'Convert images between PNG, JPEG, WebP formats - including SVG.',
+  description:
+    'Convert images between PNG, JPEG, WebP, AVIF, HEIC, TIFF, GIF, ICO and 70+ other formats.',
   icon: `<svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <rect x="2" y="4" width="8" height="8" rx="1"/>
     <circle cx="5" cy="7" r="1"/>
@@ -16,22 +17,7 @@ const imageConvert: Tool = {
   </svg>`,
   color: '#2196F3',
   category: 'image',
-  acceptedTypes: '.png,.jpg,.jpeg,.webp,.bmp,.svg,.avif,.heic,.heif',
-  multiple: false,
-  maxWarnBytes: 50 * 1024 * 1024,
-  options: [
-    {
-      id: 'format',
-      label: 'Target Format',
-      type: 'select',
-      options: [
-        { value: 'image/png', label: 'PNG' },
-        { value: 'image/jpeg', label: 'JPEG' },
-        { value: 'image/webp', label: 'WebP' },
-      ],
-      defaultValue: 'image/png',
-    },
-  ],
-};
-
-export default imageConvert;
+  inputs: ['image'],
+  targets: ['image'],
+  defaultTarget: 'png',
+});

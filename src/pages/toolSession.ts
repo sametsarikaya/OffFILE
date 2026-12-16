@@ -38,8 +38,17 @@ export function setActiveSession(session: ToolSession | null): void {
   active = session;
 }
 
+let pageCleanup: (() => void) | null = null;
+
+/** For pages that are not a tool (Universal mode): run `fn` when the router replaces the page. */
+export function setPageCleanup(fn: (() => void) | null): void {
+  pageCleanup = fn;
+}
+
 /** Called by the router before it replaces the page. */
 export function releaseActiveSession(): void {
+  pageCleanup?.();
+  pageCleanup = null;
   if (!active) return;
   releaseDownload(active);
   active = null;

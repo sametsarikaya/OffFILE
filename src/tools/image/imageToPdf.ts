@@ -1,9 +1,13 @@
-import type { Tool } from '../../types';
+import { PDFDocument } from 'pdf-lib';
+import { createEngineTool } from '../engine/engineTool';
+import { packResult } from '../engine/engine';
 
-const imageToPdf: Tool = {
+/** Each image becomes a one-page PDF through the engine; the pages are then joined. */
+export default createEngineTool({
   id: 'image-to-pdf',
   title: 'Image to PDF',
-  description: 'Combine your images into a single PDF document.',
+  description:
+    'Combine your images (PNG, JPEG, WebP, HEIC, TIFF, AVIF and more) into a single PDF document.',
   icon: `<svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <rect x="2" y="3" width="10" height="12" rx="1"/>
     <circle cx="5.5" cy="6.5" r="1.5"/>
@@ -14,20 +18,20 @@ const imageToPdf: Tool = {
   </svg>`,
   color: '#D84315',
   category: 'convert',
-  acceptedTypes: '.png,.jpg,.jpeg,.webp,.avif,.heic,.heif',
-  multiple: true,
-  options: [
-    {
-      id: 'pageSize',
-      label: 'Page Size',
-      type: 'select',
-      options: [
-        { value: 'a4', label: 'A4' },
-        { value: 'letter', label: 'Letter' },
-        { value: 'fit', label: 'Fit to Image' },
-      ],
-      defaultValue: 'a4',
-    },
-  ],
-};
-export default imageToPdf;
+  inputs: ['image'],
+  targets: [{ formats: ['pdf'] }],
+  defaultTarget: 'pdf',
+  async pack(out) {
+    if (out.length === 1) return packResult(out);
+    const merged = await PDFDocument.create();
+    for (const f of out) {
+      const doc = await PDFDocument.load(f.bytes);
+      (await merged.copyPages(doc, doc.getPageIndices())).forEach((pg) => merged.addPage(pg));
+    }
+    const bytes = await merged.save();
+    return {
+      blob: new Blob([bytes as BlobPart], { type: 'application/pdf' }),
+      filename: 'images.pdf',
+    };
+  },
+});

@@ -14,6 +14,8 @@ import { isInputFocused, onRouteKeyDown, clearElement } from '../utils/dom';
 import { announce } from '../utils/a11y';
 import { createSession, defaultOptions, releaseDownload, setActiveSession } from './toolSession';
 import type { ToolSession } from './toolSession';
+import { mountBench } from '../components/bench';
+import { recordRecentTool } from '../utils/recentTools';
 import { runSingle, runBatch, processButtonLabel } from './toolRun';
 
 const BACK_ICON = `<svg viewBox="0 0 24 24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -70,7 +72,15 @@ export function renderToolPage(app: HTMLElement, toolId: string): void {
   main.appendChild(container);
   app.appendChild(main);
   onRouteKeyDown((e) => handleShortcut(e, session));
-  renderDropState(session);
+  if (tool.bench) {
+    session.downloadCleanup = mountBench(workArea, {
+      spec: tool.bench,
+      color: tool.color,
+      onDone: () => recordRecentTool(tool.id),
+    });
+  } else {
+    renderDropState(session);
+  }
 }
 
 function createHeader(session: ToolSession): HTMLElement {
@@ -133,7 +143,7 @@ function handleShortcut(e: KeyboardEvent, session: ToolSession): void {
     return;
   }
 
-  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !isInputFocused()) {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !isInputFocused() && !session.tool.bench) {
     e.preventDefault();
     renderDropState(session);
   }
@@ -146,7 +156,7 @@ function handleShortcut(e: KeyboardEvent, session: ToolSession): void {
  * from the first file means nothing for the rest.
  */
 function supportsBatch(tool: ToolSession['tool']): boolean {
-  return !tool.multiple && !tool.skipDropZone && !tool.renderInteractivePanel;
+  return !tool.multiple && !tool.process && !tool.skipDropZone && !tool.renderInteractivePanel;
 }
 
 /** Empty state: the drop zone, or straight to the button for input-less tools. */
