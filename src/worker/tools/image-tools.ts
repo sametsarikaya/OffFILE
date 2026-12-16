@@ -12,7 +12,6 @@ export async function dispatch(
   onProgress: ProgressFn,
 ): Promise<ProcessResult> {
   switch (toolId) {
-    case 'image-convert':  return imageConvert(buffers, fileNames, fileMimes, options, onProgress);
     case 'image-compress': return imageCompress(buffers, fileNames, fileMimes, options, onProgress);
     case 'image-resize':   return imageResize(buffers, fileNames, fileMimes, options, onProgress);
     case 'image-rotate':   return imageRotate(buffers, fileNames, fileMimes, options, onProgress);
@@ -28,27 +27,6 @@ export async function dispatch(
     case 'color-palette':  return colorPalette(buffers, fileNames, fileMimes, options, onProgress);
     default: throw new Error(`Unknown image tool: ${toolId}`);
   }
-}
-
-async function imageConvert(
-  buffers: ArrayBuffer[], fileNames: string[], fileMimes: string[],
-  options: Record<string, unknown>, onProgress: ProgressFn
-): Promise<ProcessResult> {
-  const format  = (options.format as string) || 'image/png';
-  const srcMime = fileMimes[0] || 'image/png';
-  onProgress(20);
-  const bitmap = await loadBitmap(buffers[0], srcMime);
-  onProgress(60);
-  if (bitmap.width === 0 || bitmap.height === 0) {
-    bitmap.close();
-    throw new Error('SVG has no intrinsic dimensions (missing width/height attributes). Add width and height to the SVG root element and try again.');
-  }
-  const quality = format === 'image/png' ? 1 : 0.92;
-  const buffer  = await bitmapToBuffer(bitmap, format, quality);
-  bitmap.close();
-  onProgress(100);
-  const base = fileNames[0].replace(/\.[^.]+$/, '');
-  return { buffer, filename: `${base}.${outExt(format)}`, mime: format };
 }
 
 async function imageCompress(

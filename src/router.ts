@@ -623,7 +623,7 @@ function wireProcessBtn(processBtn: HTMLButtonElement, tool: Tool, workArea: HTM
     processBtn.classList.add('process-btn--loading');
     processBtn.innerHTML = `<span class="process-btn__spinner" aria-hidden="true"></span> Processing...`;
 
-    if (!tool.multiple && selectedFiles.length > 1) {
+    if (!tool.multiple && !tool.process && selectedFiles.length > 1) {
       void runBatchProcess(tool, workArea);
       return;
     }
@@ -643,9 +643,12 @@ async function runProcess(tool: Tool, workArea: HTMLElement): Promise<void> {
 
   try {
     await delay(300);
-    const result = await runTool(tool.id, files, options, (percent) => {
-      updateProgress(percent);
-    });
+    // Tools with their own engine bundle run outside the shared worker
+    const result = tool.process
+      ? await tool.process(files, options, updateProgress)
+      : await runTool(tool.id, files, options, (percent) => {
+          updateProgress(percent);
+        });
 
     // Color palette - render inline swatches instead of a download
     if (tool.resultType === 'color-palette-json') {

@@ -1,4 +1,5 @@
 import type { WorkerRequest, WorkerResponse } from '../types';
+import { cancelEngine } from '../tools/engine/engine';
 
 type ProgressCallback = (percent: number) => void;
 
@@ -52,6 +53,7 @@ function getWorker(index: number): Worker {
 }
 
 export function cancelCurrentTool(): void {
+  cancelEngine();
   for (const w of pool) {
     w.terminate();
     pendingByWorker.get(w)?.forEach((req) => req.reject(new Error('Cancelled')));

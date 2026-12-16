@@ -1,9 +1,9 @@
-import type { Tool } from '../../types';
+import { createEngineTool } from '../engine/engineTool';
 
-const pdfToText: Tool = {
+export default createEngineTool({
   id: 'pdf-to-text',
   title: 'PDF to Text',
-  description: 'Extract all plain text from a PDF. Great for searchable content and copy-pasting.',
+  description: 'Extract the text of a PDF as TXT, Markdown, HTML, CSV or JSON.',
   icon: `<svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <rect x="2" y="3" width="9" height="13" rx="1"/>
     <line x1="11" y1="9" x2="13" y2="9"/>
@@ -14,8 +14,8 @@ const pdfToText: Tool = {
   </svg>`,
   color: '#5D4037',
   category: 'convert',
-  acceptedTypes: '.pdf',
-  multiple: false,
-};
-
-export default pdfToText;
+  inputs: [],
+  extraInputExts: ['pdf'],
+  targets: [{ formats: ['txt', 'md', 'html', 'csv', 'json'] }],
+  defaultTarget: 'txt',
+});

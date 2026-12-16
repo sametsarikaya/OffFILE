@@ -20,7 +20,17 @@ export default defineConfig({
       registerType: 'autoUpdate',
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
+        globIgnores: ['engines/**'],
         runtimeCaching: [
+          {
+            urlPattern: /\/engines\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'converter-engines',
+              expiration: { maxEntries: 120, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: 'CacheFirst',

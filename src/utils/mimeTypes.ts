@@ -29,6 +29,11 @@ export function getMimesForAcceptedTypes(acceptedTypes: string): Set<string> {
  * Falls back to true if file.type is empty (some OS/browser combos omit it).
  */
 export function isFileTypeAllowed(file: File, acceptedTypes: string): boolean {
+  const accepted = acceptedTypes.trim();
+  if (accepted === '*' || accepted === '*/*') return true;
+  const ext = file.name.toLowerCase().split('.').pop() ?? '';
+  const exts = accepted.split(',').map((p) => p.trim().replace(/^\./, '').toLowerCase());
+  if (ext && exts.includes(ext)) return true;
   if (!file.type) return true; // can't determine - let the tool handle it
   const allowed = getMimesForAcceptedTypes(acceptedTypes);
   return allowed.has(file.type);

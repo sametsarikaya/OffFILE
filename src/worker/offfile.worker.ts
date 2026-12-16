@@ -11,15 +11,14 @@ const PDF_TOOLS = new Set([
 ]);
 
 const IMAGE_TOOLS = new Set([
-  'image-convert', 'image-compress', 'image-resize', 'image-rotate',
+  'image-compress', 'image-resize', 'image-rotate',
   'image-flip', 'image-watermark', 'image-filters', 'strip-metadata',
   'image-grayscale', 'image-add-bg', 'image-merge', 'image-crop',
   'image-collage', 'color-palette',
 ]);
 
 const CONVERT_TOOLS = new Set([
-  'pdf-to-image', 'pdf-to-text', 'image-to-pdf', 'image-to-base64',
-  'svg-to-png', 'create-zip', 'extract-zip', 'qr-code', 'file-hash', 'text-to-pdf', 'favicon-generator',
+  'image-to-base64', 'qr-code', 'file-hash', 'favicon-generator',
 ]);
 
 /* ---- Zod option schemas ---- */
@@ -75,9 +74,6 @@ const schemas: Record<string, z.ZodTypeAny> = {
   'pdf-unlock': z.object({}),
 
   /* Image */
-  'image-convert': z.object({
-    format: z.enum(['image/jpeg', 'image/png', 'image/webp']).optional().default('image/jpeg'),
-  }),
   'image-compress': z.object({
     quality: z.coerce.number().min(0.1).max(1).optional().default(0.8),
     format:  z.enum(['image/jpeg', 'image/png', 'image/webp']).optional().default('image/jpeg'),
@@ -127,22 +123,8 @@ const schemas: Record<string, z.ZodTypeAny> = {
   }),
 
   /* Convert */
-  'pdf-to-image': z.object({
-    format: z.enum(['image/png', 'image/jpeg']).optional().default('image/png'),
-    pages:  z.string().optional().default(''),
-  }),
-  'image-to-pdf': z.object({
-    pageSize: z.enum(['a4', 'letter', 'fit']).optional().default('a4'),
-  }),
   'image-to-base64': z.object({
     format: z.enum(['dataurl', 'raw', 'css']).optional().default('dataurl'),
-  }),
-  'svg-to-png': z.object({
-    format: z.enum(['image/png', 'image/jpeg']).optional().default('image/png'),
-    scale:  z.coerce.number().min(1).max(4).optional().default(2),
-  }),
-  'create-zip': z.object({
-    compression: z.coerce.number().int().min(0).max(9).optional().default(6),
   }),
   'qr-code': z.object({
     text:        z.string().optional().default(''),
@@ -153,12 +135,6 @@ const schemas: Record<string, z.ZodTypeAny> = {
   }),
   'file-hash': z.object({
     algorithm: z.enum(['SHA-256', 'SHA-512', 'SHA-1', 'MD5', 'ALL']).optional().default('SHA-256'),
-  }),
-  'text-to-pdf': z.object({
-    pageSize:   z.enum(['a4', 'letter', 'a3']).optional().default('a4'),
-    fontSize:   z.coerce.number().int().min(6).max(36).optional().default(11),
-    marginMm:   z.coerce.number().int().min(5).max(50).optional().default(20),
-    lineHeight: z.coerce.number().min(1).max(3).optional().default(1.5),
   }),
   'favicon-generator': z.object({
     format:       z.enum(['png', 'webp']).optional().default('png'),

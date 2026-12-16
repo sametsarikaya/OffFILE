@@ -15,6 +15,19 @@ export interface ToolOption {
   placeholder?: string;
 }
 
+export interface BenchSpec {
+  /** Accepted input extensions; null accepts anything. */
+  inputs: string[] | null;
+  /** Allowed target format ids; null allows every target the engine offers. */
+  targets: string[] | null;
+  defaultTarget?: string;
+  /** Turn the produced files into the final result (default: file, or zip when several). */
+  pack?: (
+    out: { name: string; bytes: Uint8Array; format: string }[],
+    options: Record<string, unknown>,
+  ) => Promise<ToolResult>;
+}
+
 export interface Tool {
   id: string;
   title: string;
@@ -46,6 +59,9 @@ export interface Tool {
 
   /** When true, tool page skips the drop zone (e.g. QR code has no file input) */
   skipDropZone?: boolean;
+
+  /** When set, the page is the shared engine converter bench instead of the standard drop/options/process flow. */
+  bench?: BenchSpec;
 
   /** Legacy fallback - worker handles processing for all tools */
   process?: (
