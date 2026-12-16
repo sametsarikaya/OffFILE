@@ -74,6 +74,8 @@ interface Entry {
   bytes: Uint8Array;
   format: string | null;
   jobs: Map<string, Job>;
+  ranked: Route[];
+  skip: Set<string>;
 }
 interface Job {
   entry: Entry;
@@ -166,7 +168,7 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
         const bytes = await readBytes(file);
         if (!bytes.length) continue;
         const { format } = core.detect(bytes, file.name);
-        entries.push({ file, bytes, format, jobs: new Map() });
+        entries.push({ file, bytes, format, jobs: new Map(), ranked: [], skip: new Set() });
       }
       if (!entries.length) return showDrop('That file is empty.');
       cur ??= entries[0];
@@ -301,6 +303,10 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
         cfg.onDone?.();
       } catch (e) {
         if (j.ctl !== ctl || ctl.signal.aborted || isStop(e)) return;
+        if (j.auto) {
+          swap(j);
+          return;
+        }
         j.state = 'error';
         say('This one did not convert', e instanceof Error ? e.message : String(e));
         meta.textContent = '';
@@ -309,6 +315,21 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     }
     paint();
     return j;
+  }
+
+  /** An automatic suggestion that cannot work for this file gives its place to the next one. */
+  function swap(j: Job): void {
+    const e = j.entry;
+    e.skip.add(j.route.to);
+    e.jobs.delete(j.route.to);
+    const next = e.ranked.find((r) => !e.jobs.has(r.to) && !e.skip.has(r.to) && isLight(r));
+    if (next) {
+      const n = makeJob(e, next);
+      e.jobs.set(next.to, n);
+      n.auto = true;
+      n.start();
+    }
+    if (e === cur) void draw();
   }
 
   async function showResult(j: Job, host2: HTMLElement): Promise<void> {
@@ -393,6 +414,7 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
       return;
     }
     const all = await rank(e.format);
+    e.ranked = all;
     if (!all.length) {
       host.appendChild(
         el(

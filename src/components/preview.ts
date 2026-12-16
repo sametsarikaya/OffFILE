@@ -175,7 +175,7 @@ export function renderPreview(host: HTMLElement, blob: Blob, name: string): () =
     TEXT_EXTS.has(ext) ||
     blob.type.startsWith('text/') ||
     blob.type.includes('json') ||
-    blob.type.includes('xml')
+    /(^|\/)xml$|\+xml$/.test(blob.type)
   ) {
     void blob
       .slice(0, 24000)
