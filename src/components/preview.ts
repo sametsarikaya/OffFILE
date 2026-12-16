@@ -1,10 +1,70 @@
 import { escapeHtml } from '../utils/escapeHtml';
 import { HEAVY, loadCore, readBytes, solo } from '../tools/engine/engine';
 
-const TEXT_EXTS = new Set(['txt', 'md', 'markdown', 'html', 'htm', 'csv', 'tsv', 'json', 'json5', 'ndjson', 'yaml', 'yml', 'xml', 'toml', 'ini', 'env', 'properties',
-  'srt', 'vtt', 'ass', 'ssa', 'sbv', 'lrc', 'smi', 'ttml', 'sub', 'geojson', 'kml', 'gpx', 'wkt', 'gml', 'svg', 'css', 'js', 'ts', 'log', 'tex', 'rst', 'org', 'adoc',
-  'ics', 'vcf', 'eml', 'obj', 'stl', 'ply', 'dae', 'gltf', 'sql', 'opml']);
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'ico', 'svg', 'apng']);
+const TEXT_EXTS = new Set([
+  'txt',
+  'md',
+  'markdown',
+  'html',
+  'htm',
+  'csv',
+  'tsv',
+  'json',
+  'json5',
+  'ndjson',
+  'yaml',
+  'yml',
+  'xml',
+  'toml',
+  'ini',
+  'env',
+  'properties',
+  'srt',
+  'vtt',
+  'ass',
+  'ssa',
+  'sbv',
+  'lrc',
+  'smi',
+  'ttml',
+  'sub',
+  'geojson',
+  'kml',
+  'gpx',
+  'wkt',
+  'gml',
+  'svg',
+  'css',
+  'js',
+  'ts',
+  'log',
+  'tex',
+  'rst',
+  'org',
+  'adoc',
+  'ics',
+  'vcf',
+  'eml',
+  'obj',
+  'stl',
+  'ply',
+  'dae',
+  'gltf',
+  'sql',
+  'opml',
+]);
+const IMAGE_EXTS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'gif',
+  'bmp',
+  'avif',
+  'ico',
+  'svg',
+  'apng',
+]);
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
 
 const extOf = (name: string) => (name.split('.').pop() ?? '').toLowerCase();
@@ -22,11 +82,14 @@ async function viaEngine(host: HTMLElement, blob: Blob, name: string): Promise<b
     const { format } = core.detect(bytes, name);
     if (!format) return false;
     const all = core.targetsFor(format);
-    const to = all.find((x) => x.to === 'png' && x.steps.length === 1)
-      ?? all.find((x) => x.to === 'html' && x.steps.length === 1)
-      ?? all.find((x) => x.to === 'png' && !x.steps.some((s) => HEAVY.has(s.engine)));
+    const to =
+      all.find((x) => x.to === 'png' && x.steps.length === 1) ??
+      all.find((x) => x.to === 'html' && x.steps.length === 1) ??
+      all.find((x) => x.to === 'png' && !x.steps.some((s) => HEAVY.has(s.engine)));
     if (!to) return false;
-    const r = await solo(() => core.convert({ name, bytes, format }, to, { maxSide: '1280', pages: '1', scale: 1 }, {}));
+    const r = await solo(() =>
+      core.convert({ name, bytes, format }, to, { maxSide: '1280', pages: '1', scale: 1 }, {})
+    );
     const o = r.files[0];
     if (to.to === 'html') {
       const f = document.createElement('iframe');
@@ -59,16 +122,26 @@ export function renderPreview(host: HTMLElement, blob: Blob, name: string): () =
   host.replaceChildren();
   let url = '';
   const make = () => (url ||= URL.createObjectURL(blob));
-  const cleanup = () => { if (url) URL.revokeObjectURL(url); url = ''; };
+  const cleanup = () => {
+    if (url) URL.revokeObjectURL(url);
+    url = '';
+  };
 
   if (blob.type.startsWith('image/') || IMAGE_EXTS.has(ext)) {
     const img = document.createElement('img');
     img.className = 'preview-media';
     img.alt = `Preview of ${name}`;
-    img.onerror = () => { void viaEngine(host, blob, name).then((ok) => { if (!ok) note(host, ext, 'This image cannot be shown in the browser.'); }); };
+    img.onerror = () => {
+      void viaEngine(host, blob, name).then((ok) => {
+        if (!ok) note(host, ext, 'This image cannot be shown in the browser.');
+      });
+    };
     img.src = make();
     host.appendChild(img);
-  } else if (blob.type.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'opus', 'flac', 'm4a', 'aac', 'weba'].includes(ext)) {
+  } else if (
+    blob.type.startsWith('audio/') ||
+    ['mp3', 'wav', 'ogg', 'opus', 'flac', 'm4a', 'aac', 'weba'].includes(ext)
+  ) {
     const a = document.createElement('audio');
     a.className = 'preview-audio';
     a.controls = true;
@@ -79,7 +152,12 @@ export function renderPreview(host: HTMLElement, blob: Blob, name: string): () =
     v.className = 'preview-media';
     v.controls = true;
     v.src = make();
-    v.onerror = () => note(host, ext, 'This video codec cannot be played in the browser. The engine can still convert it.');
+    v.onerror = () =>
+      note(
+        host,
+        ext,
+        'This video codec cannot be played in the browser. The engine can still convert it.'
+      );
     host.appendChild(v);
   } else if (FONT_EXTS.has(ext)) {
     const family = `pv${Date.now()}${Math.floor(Math.random() * 1e4)}`;
@@ -93,16 +171,26 @@ export function renderPreview(host: HTMLElement, blob: Blob, name: string): () =
         note(host, ext, 'This font cannot be shown in the browser.');
       }
     });
-  } else if (TEXT_EXTS.has(ext) || blob.type.startsWith('text/') || blob.type.includes('json') || blob.type.includes('xml')) {
-    void blob.slice(0, 24000).text().then((t) => {
-      const pre = document.createElement('pre');
-      pre.className = 'preview-text';
-      pre.textContent = t + (blob.size > 24000 ? '\n…' : '');
-      host.replaceChildren(pre);
-    });
+  } else if (
+    TEXT_EXTS.has(ext) ||
+    blob.type.startsWith('text/') ||
+    blob.type.includes('json') ||
+    blob.type.includes('xml')
+  ) {
+    void blob
+      .slice(0, 24000)
+      .text()
+      .then((t) => {
+        const pre = document.createElement('pre');
+        pre.className = 'preview-text';
+        pre.textContent = t + (blob.size > 24000 ? '\n…' : '');
+        host.replaceChildren(pre);
+      });
   } else {
     host.innerHTML = '<div class="preview-generic"><p>Preparing preview…</p></div>';
-    void viaEngine(host, blob, name).then((ok) => { if (!ok) note(host, ext, 'No inline preview for this file type.'); });
+    void viaEngine(host, blob, name).then((ok) => {
+      if (!ok) note(host, ext, 'No inline preview for this file type.');
+    });
   }
   return cleanup;
 }

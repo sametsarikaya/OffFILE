@@ -21,10 +21,16 @@ const extractZip: Tool = {
     const file = files[0];
     const head = await readBytes(file);
     if (head[0] === 0x50 && head[1] === 0x4b) {
-      return { blob: new Blob([head as BlobPart], { type: 'application/zip' }), filename: file.name };
+      return {
+        blob: new Blob([head as BlobPart], { type: 'application/zip' }),
+        filename: file.name,
+      };
     }
     const [zip] = await convertFiles([file], 'zip', {}, onProgress);
-    return { blob: new Blob([zip.bytes as BlobPart], { type: 'application/zip' }), filename: zip.name };
+    return {
+      blob: new Blob([zip.bytes as BlobPart], { type: 'application/zip' }),
+      filename: zip.name,
+    };
   },
 };
 

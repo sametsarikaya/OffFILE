@@ -24,8 +24,12 @@ export const svg = (body: string) =>
 
 /** Declarative tool: the page itself is the shared converter bench (see components/bench.ts). */
 export function createEngineTool(spec: EngineToolSpec): Tool {
-  const inputs = [...new Set([...spec.inputs.flatMap((g) => GROUP_EXTS[g]), ...(spec.extraInputExts ?? [])])];
-  const targets = [...new Set(spec.targets.flatMap((t) => (typeof t === 'string' ? GROUP_FORMATS[t] : t.formats)))];
+  const inputs = [
+    ...new Set([...spec.inputs.flatMap((g) => GROUP_EXTS[g]), ...(spec.extraInputExts ?? [])]),
+  ];
+  const targets = [
+    ...new Set(spec.targets.flatMap((t) => (typeof t === 'string' ? GROUP_FORMATS[t] : t.formats))),
+  ];
   return {
     id: spec.id,
     title: spec.title,

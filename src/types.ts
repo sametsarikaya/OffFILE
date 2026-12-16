@@ -1,6 +1,8 @@
 export interface ToolResult {
   blob: Blob;
   filename: string;
+  /** Frees anything the result holds (blob URLs, stored files). */
+  release?: () => void;
 }
 
 export interface ToolOption {
@@ -24,7 +26,7 @@ export interface BenchSpec {
   /** Turn the produced files into the final result (default: file, or zip when several). */
   pack?: (
     out: { name: string; bytes: Uint8Array; format: string }[],
-    options: Record<string, unknown>,
+    options: Record<string, unknown>
   ) => Promise<ToolResult>;
 }
 
@@ -89,13 +91,19 @@ export interface DropZoneConfig {
 export interface WorkerRequest {
   id: string;
   toolId: string;
-  buffers: ArrayBuffer[];
-  fileNames: string[];
-  fileMimes: string[];
+  /**
+   * The File objects themselves. Structured clone passes the underlying blob
+   * by reference, so the bytes are only read once - inside the worker - rather
+   * than being loaded into main-thread memory first.
+   */
+  files: File[];
   options: Record<string, unknown>;
 }
 
 export type WorkerResponse =
   | { type: 'progress'; id: string; percent: number }
-  | { type: 'result';   id: string; buffer: ArrayBuffer; filename: string; mime: string }
-  | { type: 'error';    id: string; message: string };
+  /** Result written to OPFS; `name` is the entry to read it back from. */
+  | { type: 'result-file'; id: string; name: string; filename: string; mime: string }
+  /** Result transferred directly, for browsers without OPFS. */
+  | { type: 'result'; id: string; buffer: ArrayBuffer; filename: string; mime: string }
+  | { type: 'error'; id: string; message: string };

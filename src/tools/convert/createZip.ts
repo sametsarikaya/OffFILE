@@ -6,7 +6,8 @@ const FORMATS = ['zip', 'tar', 'tgz', 'tbz2', 'txz', '7z'];
 const createZip: Tool = {
   id: 'create-zip',
   title: 'Create Archive',
-  description: 'Bundle files into a ZIP, TAR, TAR.GZ, TAR.XZ or 7z archive. Everything is compressed locally.',
+  description:
+    'Bundle files into a ZIP, TAR, TAR.GZ, TAR.XZ or 7z archive. Everything is compressed locally.',
   icon: `<svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
     <polyline points="17 8 12 3 7 8"/>
@@ -22,7 +23,17 @@ const createZip: Tool = {
       id: 'format',
       label: 'Archive format',
       type: 'select',
-      options: FORMATS.map((f) => ({ value: f, label: f === 'tgz' ? 'TAR.GZ' : f === 'tbz2' ? 'TAR.BZ2' : f === 'txz' ? 'TAR.XZ' : f.toUpperCase() })),
+      options: FORMATS.map((f) => ({
+        value: f,
+        label:
+          f === 'tgz'
+            ? 'TAR.GZ'
+            : f === 'tbz2'
+              ? 'TAR.BZ2'
+              : f === 'txz'
+                ? 'TAR.XZ'
+                : f.toUpperCase(),
+      })),
       defaultValue: 'zip',
     },
   ],
@@ -36,14 +47,26 @@ const createZip: Tool = {
     const zipBytes = core.zipFiles(entries);
     const to = String(options.format ?? 'zip');
     if (to === 'zip') {
-      return { blob: new Blob([zipBytes as BlobPart], { type: 'application/zip' }), filename: 'archive.zip' };
+      return {
+        blob: new Blob([zipBytes as BlobPart], { type: 'application/zip' }),
+        filename: 'archive.zip',
+      };
     }
     const route = core.targetsFor('zip').find((r) => r.to === to);
     if (!route) throw new Error(`Cannot create ${to} archives.`);
-    const res = await core.convert({ name: 'archive.zip', bytes: zipBytes, format: 'zip' }, route, {},
-      { progress: (f) => onProgress(40 + Math.round((f ?? 0) * 60)) });
+    const res = await core.convert(
+      { name: 'archive.zip', bytes: zipBytes, format: 'zip' },
+      route,
+      {},
+      { progress: (f) => onProgress(40 + Math.round((f ?? 0) * 60)) }
+    );
     const f = res.files[0];
-    return { blob: new Blob([f.bytes as BlobPart], { type: core.formats[f.format]?.mime ?? 'application/octet-stream' }), filename: f.name };
+    return {
+      blob: new Blob([f.bytes as BlobPart], {
+        type: core.formats[f.format]?.mime ?? 'application/octet-stream',
+      }),
+      filename: f.name,
+    };
   },
 };
 

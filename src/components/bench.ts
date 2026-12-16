@@ -3,7 +3,17 @@ import { createDropZone, formatFileSize } from './dropZone';
 import { renderPreview } from './preview';
 import { escapeHtml } from '../utils/escapeHtml';
 import { renderOptions } from '../tools/engine/optionsUi';
-import { HEAVY, convertFiles, loadCore, mimeOf, packResult, readBytes, solo, type OutFile, type Route } from '../tools/engine/engine';
+import {
+  HEAVY,
+  convertFiles,
+  loadCore,
+  mimeOf,
+  packResult,
+  readBytes,
+  solo,
+  type OutFile,
+  type Route,
+} from '../tools/engine/engine';
 
 export interface BenchConfig {
   /** null = Universal: accept any file and offer every target the engines know. */
@@ -13,17 +23,36 @@ export interface BenchConfig {
 }
 
 /** Formats people usually want, in order. Everything else ranks after these. */
-const WANT = 'pdf jpg png docx xlsx csv mp4 mp3 zip webp txt md html json gif wav svg pptx glb stl webm m4a epub tiff ttf woff2 geojson ics vcf srt vtt yaml xml odt ods rtf'.split(' ');
+const WANT =
+  'pdf jpg png docx xlsx csv mp4 mp3 zip webp txt md html json gif wav svg pptx glb stl webm m4a epub tiff ttf woff2 geojson ics vcf srt vtt yaml xml odt ods rtf'.split(
+    ' '
+  );
 const DOCS = 'pdf html docx md epub txt png'.split(' ');
 const FAM_COLOR: Record<string, string> = {
-  image: '#f3a6c0', document: '#8fb8f0', sheet: '#7fd1ae', slides: '#f5b25c', data: '#c9a3e8', audio: '#f08aa8',
-  video: '#7fd0cc', archive: '#d2b48c', model: '#a9b8c8', font: '#f2cf3b', geo: '#b5d88a', pim: '#8cc7ee', text: '#d5d9dc',
+  image: '#f3a6c0',
+  document: '#8fb8f0',
+  sheet: '#7fd1ae',
+  slides: '#f5b25c',
+  data: '#c9a3e8',
+  audio: '#f08aa8',
+  video: '#7fd0cc',
+  archive: '#d2b48c',
+  model: '#a9b8c8',
+  font: '#f2cf3b',
+  geo: '#b5d88a',
+  pim: '#8cc7ee',
+  text: '#d5d9dc',
 };
 const MAX_AUTO = 8;
 const AUTO_LIMIT = 25e6;
 
-const isStop = (e: unknown) => e instanceof Error && (e.name === 'AbortError' || /abort|cancel/i.test(e.message));
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
+const isStop = (e: unknown) =>
+  e instanceof Error && (e.name === 'AbortError' || /abort|cancel/i.test(e.message));
+const el = <K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls = '',
+  text = ''
+): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text) e.textContent = text;
@@ -40,7 +69,12 @@ function saveBlob(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-interface Entry { file: File; bytes: Uint8Array; format: string | null; jobs: Map<string, Job> }
+interface Entry {
+  file: File;
+  bytes: Uint8Array;
+  format: string | null;
+  jobs: Map<string, Job>;
+}
 interface Job {
   entry: Entry;
   route: Route;
@@ -78,7 +112,8 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     const docish = ['document', 'text'].includes(a) || ['md', 'html', 'txt', 'docx'].includes(from);
     const seen = new Set<string>();
     const list = core.targetsFor(from).filter((r) => {
-      if (seen.has(r.to) || r.to === from || (spec?.targets && !spec.targets.includes(r.to))) return false;
+      if (seen.has(r.to) || r.to === from || (spec?.targets && !spec.targets.includes(r.to)))
+        return false;
       seen.add(r.to);
       return true;
     });
@@ -87,7 +122,12 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
       let i = WANT.indexOf(t.to);
       i = i < 0 ? 60 : i;
       if (docish && DOCS.includes(t.to)) return DOCS.indexOf(t.to) - 60;
-      return i + (fam(t.to) === a ? -30 : 0) + (t.steps.length - 1) * 14 + (t.steps.length > 1 && fam(t.to) !== a ? 45 : 0);
+      return (
+        i +
+        (fam(t.to) === a ? -30 : 0) +
+        (t.steps.length - 1) * 14 +
+        (t.steps.length > 1 && fam(t.to) !== a ? 45 : 0)
+      );
     };
     return list.sort((x, y) => score(x) - score(y));
   };
@@ -105,13 +145,17 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
       note.setAttribute('role', 'alert');
       host.appendChild(note);
     }
-    host.appendChild(createDropZone({
-      acceptedTypes: spec?.inputs ? spec.inputs.map((e) => `.${e}`).join(',') : '*/*',
-      multiple: true,
-      color: cfg.color,
-      maxWarnBytes: 500 * 1024 * 1024,
-      onFiles: (f) => { void add(f); },
-    }));
+    host.appendChild(
+      createDropZone({
+        acceptedTypes: spec?.inputs ? spec.inputs.map((e) => `.${e}`).join(',') : '*/*',
+        multiple: true,
+        color: cfg.color,
+        maxWarnBytes: 500 * 1024 * 1024,
+        onFiles: (f) => {
+          void add(f);
+        },
+      })
+    );
   }
 
   async function add(list: File[]): Promise<void> {
@@ -142,7 +186,8 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     zoom.type = 'button';
     zoom.hidden = true;
     zoom.setAttribute('aria-label', `Look closer at the ${route.to.toUpperCase()} version`);
-    zoom.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16" y2="16"/></svg>';
+    zoom.innerHTML =
+      '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16" y2="16"/></svg>';
     const thumb = el('div', 'card__thumb');
     thumb.append(word, paper, zoom);
     const meta = el('small');
@@ -159,9 +204,27 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     });
 
     const j: Job = {
-      entry, route, state: 'idle', opts: {}, ctl: null, out: null, card, auto: false,
-      start(front) { void front; j.state = 'wait'; paint(); void run(); },
-      stop() { j.ctl?.abort(); if (j.state !== 'done') { j.state = 'idle'; paint(); } },
+      entry,
+      route,
+      state: 'idle',
+      opts: {},
+      ctl: null,
+      out: null,
+      card,
+      auto: false,
+      start(front) {
+        void front;
+        j.state = 'wait';
+        paint();
+        void run();
+      },
+      stop() {
+        j.ctl?.abort();
+        if (j.state !== 'done') {
+          j.state = 'idle';
+          paint();
+        }
+      },
     };
 
     const say = (head: string, sub = '', progress = false) => {
@@ -179,8 +242,16 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     };
     const paint = () => {
       btn.disabled = false;
-      if (j.state === 'idle') { say('Not converted yet', 'Press Convert to see it.'); meta.textContent = route.to.toUpperCase(); btn.textContent = 'Convert'; }
-      if (j.state === 'wait' || j.state === 'run') { say('Converting', '', true); meta.textContent = ''; btn.textContent = 'Stop'; }
+      if (j.state === 'idle') {
+        say('Not converted yet', 'Press Convert to see it.');
+        meta.textContent = route.to.toUpperCase();
+        btn.textContent = 'Convert';
+      }
+      if (j.state === 'wait' || j.state === 'run') {
+        say('Converting', '', true);
+        meta.textContent = '';
+        btn.textContent = 'Stop';
+      }
       if (j.state === 'error') btn.textContent = 'Try again';
     };
     const fileName = () => entry.file.name.replace(/\.[^.]+$/, '');
@@ -188,7 +259,10 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     btn.addEventListener('click', () => {
       if (j.state === 'done' && j.out) void save(j.out, `${fileName()}-${route.to}`);
       else if (j.state === 'wait' || j.state === 'run') j.stop();
-      else { j.auto = false; j.start(true); }
+      else {
+        j.auto = false;
+        j.start(true);
+      }
     });
     zoom.addEventListener('click', () => closer(j, fileName()));
 
@@ -200,12 +274,19 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
           j.state = 'run';
           return c.convert(
             { name: entry.file.name, bytes: entry.bytes, format: entry.format! },
-            route, j.opts,
+            route,
+            j.opts,
             {
-              progress: (p) => { if (p != null) paper.style.setProperty('--p', `${Math.round(p * 100)}%`); },
-              asset: (p, total) => { const s = paper.querySelector('.say span'); if (s) s.textContent = `Getting the converter, ${formatFileSize(Math.round(p * total))} of ${formatFileSize(total)}`; },
+              progress: (p) => {
+                if (p != null) paper.style.setProperty('--p', `${Math.round(p * 100)}%`);
+              },
+              asset: (p, total) => {
+                const s = paper.querySelector('.say span');
+                if (s)
+                  s.textContent = `Getting the converter, ${formatFileSize(Math.round(p * total))} of ${formatFileSize(total)}`;
+              },
             },
-            ctl.signal,
+            ctl.signal
           );
         }, ctl.signal);
         if (j.ctl !== ctl || ctl.signal.aborted) return;
@@ -266,17 +347,27 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
         renderOptions(box, opts, j.route.to, v);
         const again = el('button', 'bench__go', 'Convert again');
         again.type = 'button';
-        again.addEventListener('click', () => { j.opts = v; d.close(); j.stop(); j.state = 'idle'; j.start(true); });
+        again.addEventListener('click', () => {
+          j.opts = v;
+          d.close();
+          j.stop();
+          j.state = 'idle';
+          j.start(true);
+        });
         body.append(box, again);
       }
       if (j.out && j.out.length > 1) {
         const ul = el('ul', 'bench-dialog__notes');
-        j.out.slice(0, 200).forEach((f) => ul.append(el('li', '', `${f.name}, ${formatFileSize(f.bytes.length)}`)));
+        j.out
+          .slice(0, 200)
+          .forEach((f) => ul.append(el('li', '', `${f.name}, ${formatFileSize(f.bytes.length)}`)));
         body.appendChild(ul);
       }
     });
     d.append(head, body);
-    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+    d.addEventListener('click', (e) => {
+      if (e.target === d) d.close();
+    });
     d.addEventListener('close', () => d.remove());
     document.body.appendChild(d);
     d.showModal();
@@ -292,19 +383,34 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     host.appendChild(fileBar(core.formats));
 
     if (!e.format || !core.targetsFor(e.format).length) {
-      host.appendChild(el('p', 'bench__alert', `${e.file.name}: this file type cannot be converted${spec ? ' here. Try Universal mode.' : '.'}`));
+      host.appendChild(
+        el(
+          'p',
+          'bench__alert',
+          `${e.file.name}: this file type cannot be converted${spec ? ' here. Try Universal mode.' : '.'}`
+        )
+      );
       return;
     }
     const all = await rank(e.format);
     if (!all.length) {
-      host.appendChild(el('p', 'bench__alert', `${core.formats[e.format]?.name ?? e.format} has no targets here.${spec ? ' Try Universal mode.' : ''}`));
+      host.appendChild(
+        el(
+          'p',
+          'bench__alert',
+          `${core.formats[e.format]?.name ?? e.format} has no targets here.${spec ? ' Try Universal mode.' : ''}`
+        )
+      );
       return;
     }
     if (!e.jobs.size) {
       for (const r of all.slice(0, MAX_AUTO)) {
         const j = makeJob(e, r);
         e.jobs.set(r.to, j);
-        if (e.bytes.length < AUTO_LIMIT && isLight(r)) { j.auto = true; j.start(); }
+        if (e.bytes.length < AUTO_LIMIT && isLight(r)) {
+          j.auto = true;
+          j.start();
+        }
       }
     }
 
@@ -329,8 +435,11 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
       const b = el('button', 'bench__file');
       b.type = 'button';
       b.setAttribute('aria-pressed', String(e === cur));
-      b.innerHTML = `<b>${escapeHtml(e.file.name)}</b><small>${escapeHtml(e.format ? fmts[e.format]?.name ?? e.format : 'Unrecognised')}, ${formatFileSize(e.bytes.length)}</small>`;
-      b.addEventListener('click', () => { cur = e; void draw(); });
+      b.innerHTML = `<b>${escapeHtml(e.file.name)}</b><small>${escapeHtml(e.format ? (fmts[e.format]?.name ?? e.format) : 'Unrecognised')}, ${formatFileSize(e.bytes.length)}</small>`;
+      b.addEventListener('click', () => {
+        cur = e;
+        void draw();
+      });
       const rm = el('button', 'bench__x', '×');
       rm.type = 'button';
       rm.setAttribute('aria-label', `Remove ${e.file.name}`);
@@ -338,7 +447,8 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
         e.jobs.forEach((j) => j.stop());
         entries = entries.filter((x) => x !== e);
         if (cur === e) cur = entries[entries.length - 1] ?? null;
-        if (!entries.length) showDrop(); else void draw();
+        if (!entries.length) showDrop();
+        else void draw();
       });
       const wrap = el('div', 'bench__fileWrap');
       wrap.append(b, rm);
@@ -349,7 +459,9 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     inp.type = 'file';
     inp.multiple = true;
     inp.setAttribute('aria-label', 'Add more files');
-    inp.addEventListener('change', () => { if (inp.files?.length) void add([...inp.files]); });
+    inp.addEventListener('change', () => {
+      if (inp.files?.length) void add([...inp.files]);
+    });
     more.appendChild(inp);
     bar.appendChild(more);
     return bar;
@@ -363,7 +475,10 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     thumb.append(el('div', 'card__word', 'YOURS'), paper);
     const cap = el('div', 'card__cap');
     const info = el('div');
-    info.append(el('b', '', e.file.name), el('small', '', `${name}, ${formatFileSize(e.bytes.length)}`));
+    info.append(
+      el('b', '', e.file.name),
+      el('small', '', `${name}, ${formatFileSize(e.bytes.length)}`)
+    );
     cap.appendChild(info);
     card.append(thumb, cap);
     frees.push(renderPreview(paper, e.file, e.file.name));
@@ -386,29 +501,58 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
       let both = new Set<string>();
       let first = true;
       for (const f of many) {
-        const s = new Set(core.targetsFor(f.format!).map((t) => t.to).filter((t) => !spec?.targets || spec.targets.includes(t)));
+        const s = new Set(
+          core
+            .targetsFor(f.format!)
+            .map((t) => t.to)
+            .filter((t) => !spec?.targets || spec.targets.includes(t))
+        );
         both = first ? s : new Set([...both].filter((x) => s.has(x)));
         first = false;
       }
-      const picks = [...both].sort((a, b) => (WANT.indexOf(a) < 0 ? 99 : WANT.indexOf(a)) - (WANT.indexOf(b) < 0 ? 99 : WANT.indexOf(b)));
-      if (!picks.length) { bar.hidden = true; return; }
-      picks.forEach((t) => { const o = el('option', '', t.toUpperCase()); o.value = t; sel.appendChild(o); });
+      const picks = [...both].sort(
+        (a, b) =>
+          (WANT.indexOf(a) < 0 ? 99 : WANT.indexOf(a)) -
+          (WANT.indexOf(b) < 0 ? 99 : WANT.indexOf(b))
+      );
+      if (!picks.length) {
+        bar.hidden = true;
+        return;
+      }
+      picks.forEach((t) => {
+        const o = el('option', '', t.toUpperCase());
+        o.value = t;
+        sel.appendChild(o);
+      });
       if (spec?.defaultTarget && picks.includes(spec.defaultTarget)) sel.value = spec.defaultTarget;
     });
-    sel.addEventListener('change', () => { out = null; go.textContent = 'Convert'; });
+    sel.addEventListener('change', () => {
+      out = null;
+      go.textContent = 'Convert';
+    });
     go.addEventListener('click', async () => {
       if (out) return saveBlob(out, outName);
       go.disabled = sel.disabled = true;
       try {
-        const files = await convertFiles(many.map((m) => m.file), sel.value, {}, (p) => { go.textContent = `${p}%`; });
-        const res = spec?.pack ? await spec.pack(files, {}) : await packResult(files, 'converted-files.zip');
+        const files = await convertFiles(
+          many.map((m) => m.file),
+          sel.value,
+          {},
+          (p) => {
+            go.textContent = `${p}%`;
+          }
+        );
+        const res = spec?.pack
+          ? await spec.pack(files, {})
+          : await packResult(files, 'converted-files.zip');
         out = res.blob;
         outName = res.filename;
         go.textContent = 'Save them all';
         cfg.onDone?.();
       } catch (err) {
         go.textContent = 'Convert';
-        if (!isStop(err)) bar.append(el('span', 'bench__bad', err instanceof Error ? err.message : 'Failed'));
+        if (!isStop(err))
+          bar.append(el('span', 'bench__bad', err instanceof Error ? err.message : 'Failed'));
       } finally {
         go.disabled = sel.disabled = false;
       }
@@ -417,7 +561,10 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     return bar;
   }
 
-  function moreSection(rest: Route[], fmts: Record<string, { name: string; family: string }>): HTMLElement {
+  function moreSection(
+    rest: Route[],
+    fmts: Record<string, { name: string; family: string }>
+  ): HTMLElement {
     const sec = el('section', 'bench__more');
     const top = el('div', 'bench__top');
     top.append(el('h2', '', `${rest.length} more format${rest.length === 1 ? '' : 's'}`));
@@ -430,8 +577,16 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
     const fill = () => {
       const s = q.value.trim().toLowerCase().replace(/^\./, '');
       const groups = new Map<string, Route[]>();
-      rest.filter((r) => !cur!.jobs.has(r.to) && (!s || r.to.includes(s) || (fmts[r.to]?.name ?? '').toLowerCase().includes(s)))
-        .forEach((r) => { const f = fmts[r.to]?.family ?? 'other'; (groups.get(f) ?? groups.set(f, []).get(f)!).push(r); });
+      rest
+        .filter(
+          (r) =>
+            !cur!.jobs.has(r.to) &&
+            (!s || r.to.includes(s) || (fmts[r.to]?.name ?? '').toLowerCase().includes(s))
+        )
+        .forEach((r) => {
+          const f = fmts[r.to]?.family ?? 'other';
+          (groups.get(f) ?? groups.set(f, []).get(f)!).push(r);
+        });
       list.replaceChildren();
       if (!groups.size) list.appendChild(el('p', 'bench__empty', `No format matches "${s}".`));
       groups.forEach((rs, fam) => {

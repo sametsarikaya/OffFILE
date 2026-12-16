@@ -23,7 +23,11 @@ export interface Route {
   cost: number;
 }
 
-export interface OutFile { name: string; bytes: Uint8Array; format: string }
+export interface OutFile {
+  name: string;
+  bytes: Uint8Array;
+  format: string;
+}
 
 interface Core {
   detect(bytes: Uint8Array, name: string): { format: string | null };
@@ -33,8 +37,11 @@ interface Core {
     input: { name: string; bytes: Uint8Array; format: string },
     route: Route,
     options: Record<string, unknown>,
-    hooks: { progress?: (f: number | null) => void; asset?: (loaded: number, total: number) => void },
-    signal?: AbortSignal,
+    hooks: {
+      progress?: (f: number | null) => void;
+      asset?: (loaded: number, total: number) => void;
+    },
+    signal?: AbortSignal
   ): Promise<{ files: OutFile[]; notes: string[] }>;
   formats: Record<string, { name: string; family: string; mime: string; ext: string[] }>;
   zipFiles(files: { name: string; bytes: Uint8Array }[]): Uint8Array;
@@ -43,9 +50,14 @@ interface Core {
 
 let corePromise: Promise<Core> | null = null;
 export function loadCore(): Promise<Core> {
-  corePromise ??= import(/* @vite-ignore */ new URL(`${import.meta.env.BASE_URL}engines/core.js`, document.baseURI).href)
+  corePromise ??= import(
+    /* @vite-ignore */ new URL(`${import.meta.env.BASE_URL}engines/core.js`, document.baseURI).href
+  )
     .then((m) => m.default as Core)
-    .catch((e) => { corePromise = null; throw e; });
+    .catch((e) => {
+      corePromise = null;
+      throw e;
+    });
   return corePromise;
 }
 
@@ -68,7 +80,8 @@ export function solo<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> 
 
 export const HEAVY = new Set(['ffmpeg', 'magick']);
 
-export const readBytes = async (f: File): Promise<Uint8Array> => new Uint8Array(await f.arrayBuffer());
+export const readBytes = async (f: File): Promise<Uint8Array> =>
+  new Uint8Array(await f.arrayBuffer());
 
 export const mimeOf = (core: Core, format: string): string =>
   core.formats[format]?.mime ?? 'application/octet-stream';
@@ -78,7 +91,7 @@ export async function convertFiles(
   files: File[],
   to: string,
   options: Record<string, unknown>,
-  onProgress: (percent: number) => void,
+  onProgress: (percent: number) => void
 ): Promise<OutFile[]> {
   const core = await loadCore();
   controller = new AbortController();
@@ -91,15 +104,21 @@ export async function convertFiles(
     if (!format) throw new Error(`Unrecognised file type: ${files[i].name}`);
     const route = core.targetsFor(format).find((r) => r.to === to);
     if (!route) {
-      throw new Error(`${files[i].name}: cannot convert ${core.formats[format]?.name ?? format} to ${to.toUpperCase()}.`);
+      throw new Error(
+        `${files[i].name}: cannot convert ${core.formats[format]?.name ?? format} to ${to.toUpperCase()}.`
+      );
     }
-    const res = await solo(() => core.convert(
-      { name: files[i].name, bytes, format },
-      route,
-      options,
-      { progress: (f) => onProgress(Math.round(((i + (f ?? 0)) / files.length) * 100)) },
-      signal,
-    ), signal);
+    const res = await solo(
+      () =>
+        core.convert(
+          { name: files[i].name, bytes, format },
+          route,
+          options,
+          { progress: (f) => onProgress(Math.round(((i + (f ?? 0)) / files.length) * 100)) },
+          signal
+        ),
+      signal
+    );
     out.push(...res.files);
   }
   return out;
@@ -110,14 +129,21 @@ export async function packResult(out: OutFile[], zipName = 'converted.zip'): Pro
   const core = await loadCore();
   if (out.length === 1) {
     const f = out[0];
-    return { blob: new Blob([f.bytes as BlobPart], { type: mimeOf(core, f.format) }), filename: f.name };
+    return {
+      blob: new Blob([f.bytes as BlobPart], { type: mimeOf(core, f.format) }),
+      filename: f.name,
+    };
   }
   const seen = new Set<string>();
   const unique = out.map((f) => {
     let name = f.name;
-    for (let n = 2; seen.has(name.toLowerCase()); n++) name = f.name.replace(/(\.[^.]+)?$/, `-${n}$1`);
+    for (let n = 2; seen.has(name.toLowerCase()); n++)
+      name = f.name.replace(/(\.[^.]+)?$/, `-${n}$1`);
     seen.add(name.toLowerCase());
     return { name, bytes: f.bytes };
   });
-  return { blob: new Blob([core.zipFiles(unique) as BlobPart], { type: 'application/zip' }), filename: zipName };
+  return {
+    blob: new Blob([core.zipFiles(unique) as BlobPart], { type: 'application/zip' }),
+    filename: zipName,
+  };
 }
