@@ -6,7 +6,14 @@ const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
 /** Cards fade in; scanning mid-animation reports interpolated colours. */
 async function settled(page: Page) {
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(200);
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        (a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity
+      )
+  );
 }
 
 async function violations(page: Page) {
@@ -22,13 +29,13 @@ test.describe('WCAG 2.1 AA', () => {
   });
 
   test('tool page has no violations', async ({ page }) => {
-    await page.goto('/#/tool/image-resize');
+    await page.goto('/image-resize');
     await settled(page);
     expect(await violations(page)).toEqual([]);
   });
 
   test('download state has no violations', async ({ page }) => {
-    await page.goto('/#/tool/image-grayscale');
+    await page.goto('/image-grayscale');
     await page.locator('#dz-file-input').first().setInputFiles([pngFile()]);
     await page.locator('#process-btn').click();
     await expect(page.locator('#download-btn')).toBeVisible({ timeout: 30_000 });
@@ -38,7 +45,7 @@ test.describe('WCAG 2.1 AA', () => {
 
   test('error state has no violations', async ({ page }) => {
     // A PDF tool given a truncated PDF fails in the worker.
-    await page.goto('/#/tool/merge-pdf');
+    await page.goto('/merge-pdf');
     await page
       .locator('#dz-file-input')
       .first()
@@ -90,7 +97,7 @@ test.describe('keyboard and screen reader support', () => {
     await page.goto('/');
 
     const link = page.locator('#tool-card-merge-pdf .tool-card__link');
-    await expect(link).toHaveAttribute('href', '#/tool/merge-pdf');
+    await expect(link).toHaveAttribute('href', '/merge-pdf');
 
     await link.click();
     await expect(page.locator('.tool-header__title')).toHaveText('Merge PDF');
@@ -107,7 +114,7 @@ test.describe('keyboard and screen reader support', () => {
   });
 
   test('the modal keeps Tab inside it and restores focus on close', async ({ page }) => {
-    await page.goto('/#/tool/merge-pdf');
+    await page.goto('/merge-pdf');
     await page.locator('#header-star-btn').focus();
     await page.keyboard.press('?');
 
@@ -124,7 +131,7 @@ test.describe('keyboard and screen reader support', () => {
   });
 
   test('announces progress and completion in a live region', async ({ page }) => {
-    await page.goto('/#/tool/image-grayscale');
+    await page.goto('/image-grayscale');
     await page.locator('#dz-file-input').first().setInputFiles([pngFile()]);
 
     const live = page.locator('#a11y-live-region');
@@ -135,7 +142,7 @@ test.describe('keyboard and screen reader support', () => {
   });
 
   test('announces failures assertively', async ({ page }) => {
-    await page.goto('/#/tool/merge-pdf');
+    await page.goto('/merge-pdf');
     await page
       .locator('#dz-file-input')
       .first()

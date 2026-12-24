@@ -2,6 +2,7 @@ import './styles/main.css';
 import './styles/motion-hover.css';
 import { initRouter } from './router';
 import { purgeStaleResults } from './worker/opfs';
+import { handleLaunchFiles } from './pages/openFiles';
 
 // Apply saved theme before render (prevents flash)
 const saved = localStorage.getItem('ff-theme');
@@ -14,3 +15,4 @@ void purgeStaleResults();
 
 // Bootstrap the app
 initRouter();
+handleLaunchFiles();

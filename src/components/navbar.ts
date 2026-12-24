@@ -1,4 +1,5 @@
 import { getToolsByCategory, categories } from '../tools/registry';
+import { UNIVERSAL_PATH, homePath, parseRoute, toolPath } from '../utils/route';
 import logoUrl from '../assets/OffFile_Logo.svg?url';
 import nameUrl from '../assets/OffFile_Name.svg?url';
 
@@ -16,9 +17,9 @@ export function createNavbar(options: NavbarOptions = {}): HTMLElement {
   nav.className = 'navbar';
   nav.id = 'main-navbar';
 
-  const hash = window.location.hash || '#/';
-  const currentToolId = hash.startsWith('#/tool/') ? hash.replace('#/tool/', '') : null;
-  const isUniversal = hash.startsWith('#/universal');
+  const route = parseRoute(window.location);
+  const currentToolId = route.page === 'tool' ? route.id : null;
+  const isUniversal = route.page === 'universal';
   const activeCategoryId = currentToolId
     ? (categories.find((cat) =>
         getToolsByCategory(cat.id).some((tool) => tool.id === currentToolId)
@@ -28,7 +29,7 @@ export function createNavbar(options: NavbarOptions = {}): HTMLElement {
   nav.innerHTML = `
     <div class="navbar__inner">
       <!-- Logo -->
-      <a class="navbar__logo" href="#/" id="nav-logo" aria-label="OffFILE - home page">
+      <a class="navbar__logo" href="${homePath()}" id="nav-logo" aria-label="OffFILE - home page">
         <img class="navbar__logo-img" src="${logoUrl}" alt="" draggable="false">
         <img class="navbar__logo-name" src="${nameUrl}" alt="OffFile" draggable="false">
       </a>
@@ -56,7 +57,7 @@ export function createNavbar(options: NavbarOptions = {}): HTMLElement {
                 ${tools
                   .map(
                     (t) => `
-                  <a class="navbar__dropdown-item" href="#/tool/${t.id}">
+                  <a class="navbar__dropdown-item" href="${toolPath(t.id)}">
                     <span class="navbar__dropdown-item-icon" style="background:${t.color}20; color:${t.color}">
                       ${t.icon}
                     </span>
@@ -87,8 +88,8 @@ export function createNavbar(options: NavbarOptions = {}): HTMLElement {
       <!-- Actions -->
       <div class="navbar__actions">
         <div class="mode-switch" role="group" aria-label="Interface mode">
-          <a class="mode-switch__btn" href="#/universal" aria-pressed="${isUniversal}">Universal</a>
-          <a class="mode-switch__btn" href="#/" aria-pressed="${!isUniversal}">Tools</a>
+          <a class="mode-switch__btn" href="${UNIVERSAL_PATH}" ${isUniversal ? 'aria-current="page"' : ''}>Universal</a>
+          <a class="mode-switch__btn" href="${homePath()}" ${isUniversal ? '' : 'aria-current="true"'}>Tools</a>
         </div>
         <button class="navbar__theme-btn" id="theme-toggle-btn" type="button" aria-label="Change theme" aria-pressed="false">
           <!-- Moon: visible in light mode → click to go dark -->

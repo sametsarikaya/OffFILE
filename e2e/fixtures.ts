@@ -1,4 +1,6 @@
 import { deflateSync } from 'node:zlib';
+import { readFile } from 'node:fs/promises';
+import { expect, type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 
 /** Test fixtures built in memory so no binary files live in the repo. */
@@ -77,4 +79,26 @@ export async function makePdf(pageCount = 3): Promise<Buffer> {
 
 export async function pdfFile(name = 'sample.pdf', pageCount = 3) {
   return { name, mimeType: 'application/pdf', buffer: await makePdf(pageCount) };
+}
+
+/** Converts one file on a converter page and returns what its Save button downloads. */
+export async function convert(
+  page: Page,
+  tool: string,
+  file: { name: string; mimeType: string; buffer: Buffer },
+  format: string
+): Promise<Buffer> {
+  await page.goto(`/${tool}`);
+  await page.locator('#dz-file-input').first().setInputFiles([file]);
+  const card = page
+    .locator('.card:not(.card--original)')
+    .filter({ has: page.getByText(format, { exact: true }) })
+    .first();
+  // The likeliest formats start on their own; the others wait for a click.
+  const button = card.locator('.card__btn');
+  await expect(button).toBeVisible();
+  if ((await button.textContent()) === 'Convert') await button.click();
+  await expect(button).toHaveText('Save', { timeout: 30_000 });
+  const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  return readFile(await download.path());
 }

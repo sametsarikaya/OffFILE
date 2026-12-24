@@ -1,6 +1,10 @@
 import type { DropZoneConfig } from '../types';
 import { isFileTypeAllowed } from '../utils/mimeTypes';
 import { escapeHtml } from '../utils/escapeHtml';
+import { ROUTE_CHANGE } from '../utils/route';
+
+/** Removes the page-wide listeners of the drop zone in use. */
+let releasePageListeners: (() => void) | null = null;
 
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -166,21 +170,25 @@ export function createDropZone(config: DropZoneConfig): HTMLElement {
     if (files.length) filterAndDeliver(files);
   };
 
-  document.addEventListener('dragenter', onDragEnter);
-  document.addEventListener('dragleave', onDragLeave);
-  document.addEventListener('dragover', onDragOver);
-  document.addEventListener('drop', onDrop);
+  const onPaste = (e: ClipboardEvent) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (!files.length) return;
+    e.preventDefault();
+    filterAndDeliver(files);
+  };
 
-  window.addEventListener(
-    'hashchange',
-    () => {
-      document.removeEventListener('dragenter', onDragEnter);
-      document.removeEventListener('dragleave', onDragLeave);
-      document.removeEventListener('dragover', onDragOver);
-      document.removeEventListener('drop', onDrop);
-    },
-    { once: true }
-  );
+  // A tool page draws a new zone after every choice. Only the newest one listens to the
+  // page, or a single drop would add the same file once per zone.
+  releasePageListeners?.();
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  releasePageListeners = () => listeners.abort();
+  document.addEventListener('dragenter', onDragEnter, { signal });
+  document.addEventListener('dragleave', onDragLeave, { signal });
+  document.addEventListener('dragover', onDragOver, { signal });
+  document.addEventListener('drop', onDrop, { signal });
+  document.addEventListener('paste', onPaste, { signal });
+  window.addEventListener(ROUTE_CHANGE, releasePageListeners, { signal });
 
   return zone;
 }

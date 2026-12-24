@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import { showProcessing, showDownload, showError } from '../components/processingUI';
 import { runTool, runToolBatch, cancelCurrentTool } from '../worker/workerClient';
 import { recordRecentTool } from '../utils/recentTools';
@@ -88,6 +87,7 @@ export async function runBatch(session: ToolSession): Promise<void> {
 
     if (cancelled) return;
 
+    const { default: JSZip } = await import('jszip');
     const zip = new JSZip();
     for (const { blob, filename } of results) zip.file(filename, blob);
     const zipBlob = await zip.generateAsync({ type: 'blob' });
@@ -167,6 +167,7 @@ async function extractZipEntries(
   if (!isZip) return [];
 
   try {
+    const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(await blob.arrayBuffer());
     const entries: { filename: string; blob: Blob }[] = [];
 

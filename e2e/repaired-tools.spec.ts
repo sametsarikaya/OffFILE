@@ -42,7 +42,7 @@ async function expectNoError(page: Page) {
 
 test.describe('tools repaired by deriving validation from the UI', () => {
   test('compress-pdf runs at all (every run used to throw)', async ({ page }) => {
-    await page.goto('/#/tool/compress-pdf');
+    await page.goto('/compress-pdf');
     await selectFiles(page, [await pdfFile('doc.pdf', 2)]);
     await page.selectOption('#opt-quality', 'low');
 
@@ -52,7 +52,7 @@ test.describe('tools repaired by deriving validation from the UI', () => {
   });
 
   test('page-numbers-pdf runs and honours its position setting', async ({ page }) => {
-    await page.goto('/#/tool/page-numbers-pdf');
+    await page.goto('/page-numbers-pdf');
     await selectFiles(page, [await pdfFile('doc.pdf', 3)]);
     await page.selectOption('#opt-position', 'right');
     await page.selectOption('#opt-format', 'of');
@@ -62,7 +62,7 @@ test.describe('tools repaired by deriving validation from the UI', () => {
   });
 
   test('image-flip accepts "both" (used to be rejected)', async ({ page }) => {
-    await page.goto('/#/tool/image-flip');
+    await page.goto('/image-flip');
     await selectFiles(page, [pngFile('flip.png', 8, 8)]);
     await page.selectOption('#opt-direction', 'both');
 
@@ -72,7 +72,7 @@ test.describe('tools repaired by deriving validation from the UI', () => {
   });
 
   test('pdf-add-blank accepts "start" and adds the requested pages', async ({ page }) => {
-    await page.goto('/#/tool/pdf-add-blank');
+    await page.goto('/pdf-add-blank');
     await selectFiles(page, [await pdfFile('doc.pdf', 2)]);
     await page.selectOption('#opt-position', 'start');
 
@@ -81,7 +81,7 @@ test.describe('tools repaired by deriving validation from the UI', () => {
   });
 
   test('extract-pages-pdf honours from/to instead of always taking pages 1-3', async ({ page }) => {
-    await page.goto('/#/tool/extract-pages-pdf');
+    await page.goto('/extract-pages-pdf');
     await selectFiles(page, [await pdfFile('doc.pdf', 6)]);
     await page.fill('#opt-from', '4');
     await page.fill('#opt-to', '6');
@@ -96,7 +96,7 @@ test.describe('tools repaired by deriving validation from the UI', () => {
   test('pdf-resize-page honours size and orientation instead of always A4 portrait', async ({
     page,
   }) => {
-    await page.goto('/#/tool/pdf-resize-page');
+    await page.goto('/pdf-resize-page');
     await selectFiles(page, [await pdfFile('doc.pdf', 1)]);
     await page.selectOption('#opt-size', 'a3');
     await page.selectOption('#opt-orientation', 'landscape');
@@ -110,7 +110,7 @@ test.describe('tools repaired by deriving validation from the UI', () => {
   });
 
   test('image-resize honours keepRatio', async ({ page }) => {
-    await page.goto('/#/tool/image-resize');
+    await page.goto('/image-resize');
     await selectFiles(page, [pngFile('wide.png', 16, 4)]);
     await page.fill('#opt-width', '64');
 
@@ -131,7 +131,7 @@ test.describe('tools repaired by deriving validation from the UI', () => {
   });
 
   test('color-palette honours the requested colour count', async ({ page }) => {
-    await page.goto('/#/tool/color-palette');
+    await page.goto('/color-palette');
     await selectFiles(page, [pngFile('colours.png', 24, 24)]);
     await page.selectOption('#opt-colors', '5');
 
@@ -143,7 +143,7 @@ test.describe('tools repaired by deriving validation from the UI', () => {
   });
 
   test('image-merge honours its background setting', async ({ page }) => {
-    await page.goto('/#/tool/image-merge');
+    await page.goto('/image-merge');
     await selectFiles(page, [pngFile('a.png', 8, 8), pngFile('b.png', 8, 16)]);
 
     await page.locator('#process-btn').click();
@@ -152,7 +152,7 @@ test.describe('tools repaired by deriving validation from the UI', () => {
   });
 
   test('pdf-metadata writes the keywords field', async ({ page }) => {
-    await page.goto('/#/tool/pdf-metadata');
+    await page.goto('/pdf-metadata');
     await selectFiles(page, [await pdfFile('doc.pdf', 1)]);
 
     await expect(page.locator('.metadata-panel__fields')).toBeVisible({ timeout: 30_000 });

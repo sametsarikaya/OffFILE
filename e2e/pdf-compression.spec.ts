@@ -51,7 +51,7 @@ async function runCompression(
 ): Promise<Download> {
   // Navigating to the same hash does not re-render, so start from home.
   await page.goto('/');
-  await page.goto('/#/tool/compress-pdf');
+  await page.goto('/compress-pdf');
 
   await page
     .locator('#dz-file-input')

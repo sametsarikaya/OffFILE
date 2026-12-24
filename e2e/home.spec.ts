@@ -13,8 +13,8 @@ test.describe('home page', () => {
   });
 
   test('lists every registered tool as a card', async ({ page }) => {
-    // Registry currently holds 38 tools; the count must never silently drop.
-    expect(await page.locator('.tool-card').count()).toBeGreaterThanOrEqual(38);
+    // Registry currently holds 46 tools; the count must never silently drop.
+    expect(await page.locator('.tool-card').count()).toBeGreaterThanOrEqual(46);
   });
 
   test('filters tools by search and reflects the query in the URL', async ({ page }) => {
@@ -44,7 +44,7 @@ test.describe('home page', () => {
 
     await search.fill('');
     await expect(page.locator('#category-pdf')).toBeVisible();
-    await expect(page).toHaveURL(/#\/$/);
+    await expect(page).toHaveURL('/');
   });
 
   test('opens a tool from a search result', async ({ page }) => {
@@ -67,7 +67,7 @@ test.describe('home page', () => {
   });
 
   test('navigates into a tool and back', async ({ page }) => {
-    await page.goto('/#/tool/merge-pdf');
+    await page.goto('/merge-pdf');
     await expect(page.locator('.tool-header__title')).toHaveText('Merge PDF');
     await expect(page.locator('#drop-zone')).toBeVisible();
 
@@ -76,12 +76,12 @@ test.describe('home page', () => {
   });
 
   test('redirects an unknown tool id to the home page', async ({ page }) => {
-    await page.goto('/#/tool/does-not-exist');
+    await page.goto('/does-not-exist');
     await expect(page.locator('.hero__title')).toBeVisible();
   });
 
   test('persists a favorited tool across a reload', async ({ page }) => {
-    await page.goto('/#/tool/merge-pdf');
+    await page.goto('/merge-pdf');
     await page.locator('#header-star-btn').click();
     await expect(page.locator('#header-star-btn')).toHaveAttribute('aria-pressed', 'true');
 

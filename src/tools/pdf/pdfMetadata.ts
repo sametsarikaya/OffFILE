@@ -1,5 +1,4 @@
 import type { Tool } from '../../types';
-import { PDFDocument } from 'pdf-lib';
 import { escapeHtml } from '../../utils/escapeHtml';
 
 interface MetaField {
@@ -40,6 +39,7 @@ const pdfMetadata: Tool = {
 
     try {
       const buf = await file.arrayBuffer();
+      const { PDFDocument } = await import('pdf-lib');
       const doc = await PDFDocument.load(buf);
       pageCount = doc.getPageCount();
 

@@ -4,7 +4,7 @@
 [![Version](https://img.shields.io/badge/version-0.13.1-lightgrey.svg)](package.json)
 [![Site](https://img.shields.io/badge/site-offfile.sametsarikaya.com-red.svg)](https://offfile.sametsarikaya.com)
 
-38 file tools that run entirely in your browser. No uploads, no accounts, no server.
+46 file tools that run entirely in your browser. No uploads, no accounts, no server.
 
 **[offfile.sametsarikaya.com](https://offfile.sametsarikaya.com)** - no install required.
 
@@ -18,7 +18,7 @@
 
 ## Why
 
-Most online file tools send your files to a server. They have to - that's where the processing happens. OffFile does everything locally using Web Workers and browser APIs, so your files never leave your device. It works offline once loaded.
+Most online file tools send your files to a server. They have to - that's where the processing happens. OffFile does everything locally using Web Workers and browser APIs, so your files never leave your device. The tools keep working without internet. The converters download once, on first use.
 
 ## Tools
 
@@ -26,7 +26,9 @@ Most online file tools send your files to a server. They have to - that's where 
 
 **Image (14)** - Convert, Compress, Resize, Rotate, Flip, Watermark, Filters, Grayscale, Add Background, Merge/Stack, Strip Metadata, Color Palette, Crop, Collage
 
-**Convert (11)** - PDF to Image, PDF to Text, Image to PDF, Image to Base64, SVG to PNG/JPG, Create ZIP, Extract ZIP, QR Code Generator, File Hash, Text to PDF, Favicon Generator
+**Convert (19)** - PDF to Image, PDF to Text, Image to PDF, Image to Base64, SVG to PNG/JPG, Create Archive, Extract Archive, QR Code Generator, File Hash, Text to PDF, Favicon Generator, Audio, Video, Document, Font, 3D / CAD, Data, Subtitles, Map Data
+
+The Universal page takes any file and offers every format it can become.
 
 ## Stack
 
@@ -34,6 +36,7 @@ Most online file tools send your files to a server. They have to - that's where 
 - pdf-lib and pdfjs-dist for PDF
 - Canvas API for image processing
 - Web Workers for off-main-thread processing
+- FFmpeg, ImageMagick and other engines compiled to WebAssembly for the converters
 - Zod for option validation at the worker boundary
 
 No frameworks. No backend.
@@ -66,8 +69,11 @@ npm run e2e           # Playwright end-to-end tests
 E2E tests build the app and run it against a preview server, so the first run
 takes longer. Playwright needs its browser once: `npx playwright install chromium`.
 
-CI runs typecheck, lint, format check, unit tests, a production build and the
-E2E suite on every push and pull request.
+## Addresses
+
+Every tool has its own page at `/<tool-id>`. The build writes one HTML file per tool, `sitemap.xml`,
+`routes.txt` and the `.htaccess` rules from the tool registry (`build/staticPages.ts`).
+Set `BASE_PATH` to build for a subfolder.
 
 ## Privacy
 
@@ -76,3 +82,5 @@ All processing runs in the browser. No data is sent anywhere. No analytics, no c
 ## License
 
 GNU Affero General Public License v3.0 (AGPLv3) - see [LICENSE](LICENSE).
+
+Third-party software: [notices](public/third-party-notices.txt) and the [build scripts](public/engine-build-scripts.txt) of the FFmpeg and ImageMagick engines.

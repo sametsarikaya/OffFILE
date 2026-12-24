@@ -19,6 +19,8 @@ export interface BenchConfig {
   /** null = Universal: accept any file and offer every target the engines know. */
   spec: BenchSpec | null;
   color: string;
+  /** Files to open right away. */
+  files?: File[];
   onDone?: () => void;
 }
 
@@ -425,7 +427,8 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
       );
       return;
     }
-    if (!e.jobs.size) {
+    // Skipped targets were tried and failed; starting them again would never end.
+    if (!e.jobs.size && !e.skip.size) {
       for (const r of all.slice(0, MAX_AUTO)) {
         const j = makeJob(e, r);
         e.jobs.set(r.to, j);
@@ -434,6 +437,16 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
           j.start();
         }
       }
+    }
+
+    if (!e.jobs.size) {
+      const note = el(
+        'p',
+        'bench__alert',
+        `${e.file.name} could not be converted. The file may be damaged.`
+      );
+      note.setAttribute('role', 'alert');
+      host.appendChild(note);
     }
 
     const top = el('div', 'bench__top');
@@ -639,5 +652,6 @@ export function mountBench(host: HTMLElement, cfg: BenchConfig): () => void {
   }
 
   showDrop();
+  if (cfg.files?.length) void add(cfg.files);
   return cleanup;
 }

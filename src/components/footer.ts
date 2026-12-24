@@ -1,3 +1,4 @@
+import { homePath } from '../utils/route';
 import { getAllTools } from '../tools/registry';
 
 interface Pillar {
@@ -23,7 +24,7 @@ const PILLARS: Pillar[] = [
   },
   {
     label: 'Works Offline',
-    description: 'No internet required after first load — fully self-contained',
+    description: 'Tools work without internet. A converter downloads once, on first use',
     icon: `<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>`,
   },
   {
@@ -73,6 +74,8 @@ export function createFooter(): HTMLElement {
         <span class="privacy-bar__bottom-brand">OffFILE</span>
         <span class="privacy-bar__bottom-sep">|</span>
         <a class="privacy-bar__bottom-link" href="${REPO_URL}" target="_blank" rel="noopener noreferrer">github.com/sametsarikaya/OffFILE</a>
+        <span class="privacy-bar__bottom-sep">|</span>
+        <a class="privacy-bar__bottom-link" href="${homePath()}third-party-notices.txt" target="_blank" rel="noopener">Licences</a>
         <span class="privacy-bar__bottom-sep">|</span>
         <span class="privacy-bar__bottom-tag">Open Source File Tools</span>
         <span class="privacy-bar__bottom-sep">|</span>

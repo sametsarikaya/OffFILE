@@ -105,7 +105,60 @@
 
   .tool-grid {
     grid-template-columns: 1fr;
-    gap: var(--space-md);
+    gap: 10px;
+    margin-bottom: var(--space-xl);
+  }
+
+  /* One row per tool, so the whole list is a few screens long. */
+  .tool-card {
+    --card-tilt: 0deg !important;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px 8px 18px;
+  }
+
+  .tool-card::before,
+  .tool-card:hover::before,
+  .tool-card:active::before {
+    right: auto;
+    bottom: 0;
+    width: 6px;
+    height: auto;
+  }
+
+  .tool-card__icon {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    margin-bottom: 0;
+  }
+
+  .tool-card__icon svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .tool-card__title {
+    flex: 1;
+    margin-bottom: 0;
+    font-size: 1rem;
+  }
+
+  .tool-card__desc {
+    display: none;
+  }
+
+  .tool-card__star {
+    position: relative;
+    top: auto;
+    right: auto;
+    order: 1;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    /* No hover on a phone to reveal it. */
+    opacity: 1;
   }
 
   .hero__title {

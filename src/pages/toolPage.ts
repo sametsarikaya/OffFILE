@@ -9,7 +9,7 @@ import {
 import { getAllTools, getToolById } from '../tools/registry';
 import { escapeHtml } from '../utils/escapeHtml';
 import { isFavorite, toggleFavorite } from '../utils/favorites';
-import { buildHomeHash } from '../utils/hash';
+import { homePath, navigate, searchFromPage } from '../utils/route';
 import { isInputFocused, onRouteKeyDown, clearElement } from '../utils/dom';
 import { announce } from '../utils/a11y';
 import { createSession, defaultOptions, releaseDownload, setActiveSession } from './toolSession';
@@ -33,18 +33,14 @@ const PLAY_ICON = `<svg viewBox="0 0 24 24" stroke-width="2" stroke-linecap="rou
 
 export function renderToolPage(app: HTMLElement, toolId: string): void {
   const tool = getToolById(toolId);
-  if (!tool) {
-    window.location.hash = '#/';
-    return;
-  }
+  // The router sends unknown addresses to the home page.
+  if (!tool) return;
 
   clearElement(app);
   app.appendChild(
     createNavbar({
       searchPlaceholder: `Search in ${getAllTools().length} tools...`,
-      onSearchInput: (query) => {
-        window.location.hash = buildHomeHash(query);
-      },
+      onSearchInput: searchFromPage,
     })
   );
 
@@ -106,7 +102,7 @@ function createHeader(session: ToolSession): HTMLElement {
 
   header.querySelector('#back-btn')!.addEventListener('click', () => {
     releaseDownload(session);
-    window.location.hash = '#/';
+    navigate(homePath());
   });
 
   const starBtn = header.querySelector<HTMLButtonElement>('#header-star-btn')!;
@@ -126,7 +122,7 @@ function handleShortcut(e: KeyboardEvent, session: ToolSession): void {
       hideShortcutsModal();
     } else {
       releaseDownload(session);
-      window.location.hash = '#/';
+      navigate(homePath());
     }
     return;
   }

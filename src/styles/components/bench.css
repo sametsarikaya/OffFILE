@@ -15,11 +15,11 @@
   color: var(--color-text);
   padding: 6px 14px;
 }
-.mode-switch__btn[aria-pressed='true'] {
+.mode-switch__btn[aria-current] {
   background: #0a0a0a;
   color: var(--color-primary);
 }
-.mode-switch__btn:not([aria-pressed='true']):hover {
+.mode-switch__btn:not([aria-current]):hover {
   background: var(--color-primary);
   color: #0a0a0a;
 }

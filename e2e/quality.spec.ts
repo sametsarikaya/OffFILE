@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
-import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
-import { PNG_SIGNATURE, chunk } from './fixtures';
+import { PDFDocument, PDFRawStream, StandardFonts, degrees } from 'pdf-lib';
+import { PNG_SIGNATURE, chunk, convert } from './fixtures';
 import { randomBytes } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -22,7 +22,7 @@ export async function runTool(
   set?: () => Promise<void>
 ) {
   await page.goto('/'); // a second run in one test must start from the home page, not the finished tool
-  await page.goto(`/#/tool/${tool}`);
+  await page.goto(`/${tool}`);
   if (files.length) await page.locator('#dz-file-input').first().setInputFiles(files);
   await expect(page.locator('#process-btn.process-btn--ready')).toBeVisible();
   if (set) await set();
@@ -48,11 +48,15 @@ export async function pdfText(buffer: Buffer): Promise<string> {
 test.describe('Text to PDF', () => {
   test('prints Turkish letters instead of failing on them', async ({ page }) => {
     const body = 'Türkçe karakterler: ğüşiöç ĞÜŞİÖÇ ı İ\nEuro € and “quotes” — Ω Ж';
-    const pdf = await runTool(page, 'text-to-pdf', [
+    const pdf = await convert(
+      page,
+      'text-to-pdf',
       { name: 'tr.txt', mimeType: 'text/plain', buffer: Buffer.from(body) },
-    ]);
+      'PDF'
+    );
     const text = await pdfText(pdf);
-    expect(text).toContain('ğüşiöç ĞÜŞİÖÇ ı İ');
+    // Kerning splits a word into several text runs; only the letters matter here.
+    expect(text.replace(/ /g, '')).toContain('ğüşiöçĞÜŞİÖÇıİ');
     expect(text).toContain('€');
     expect(text).toContain('Ω Ж');
   });
@@ -61,9 +65,12 @@ test.describe('Text to PDF', () => {
     page,
   }) => {
     const body = 'one\r\ntwo\tcolumn\r\n中文 and emoji 😀 stay as ?\r\n';
-    const pdf = await runTool(page, 'text-to-pdf', [
+    const pdf = await convert(
+      page,
+      'text-to-pdf',
       { name: 'win.txt', mimeType: 'text/plain', buffer: Buffer.from(body) },
-    ]);
+      'PDF'
+    );
     const text = await pdfText(pdf);
     expect(text).toContain('one');
     expect(text).toContain('two');
@@ -71,16 +78,20 @@ test.describe('Text to PDF', () => {
     expect((await PDFDocument.load(pdf)).getPageCount()).toBe(1);
   });
 
-  test('still works offline (the font ships with the app)', async ({ page, context }) => {
+  test('works offline once its converter has been used', async ({ page, context }) => {
     await page.goto('/');
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
     await page.reload();
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    const tr = {
+      name: 'tr.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Çalışıyor: şğı'),
+    };
+    await convert(page, 'text-to-pdf', tr, 'PDF');
     await context.setOffline(true);
-    const pdf = await runTool(page, 'text-to-pdf', [
-      { name: 'tr.txt', mimeType: 'text/plain', buffer: Buffer.from('Çalışıyor: şğı') },
-    ]);
-    expect(await pdfText(pdf)).toContain('Çalışıyor: şğı');
+    const pdf = await convert(page, 'text-to-pdf', tr, 'PDF');
+    expect((await pdfText(pdf)).replace(/ /g, '')).toContain('Çalışıyor:şğı');
   });
 });
 
@@ -264,9 +275,7 @@ test.describe('transparency and size', () => {
     page,
   }) => {
     const source = await makeImage(page, 'transparent-png', 'cutout.png');
-    const out = await runTool(page, 'image-convert', [source], async () => {
-      await page.selectOption('#opt-format', 'image/jpeg');
-    });
+    const out = await convert(page, 'image-convert', source, 'JPG');
     const [r, g, b] = await pixelAt(page, out, 'image/jpeg', 3, 3);
     expect(Math.min(r, g, b)).toBeGreaterThan(240); // used to be (0, 0, 0)
     const [cr, cg, cb] = await pixelAt(page, out, 'image/jpeg', 200, 150);
@@ -325,7 +334,7 @@ test.describe('Favicon Generator', () => {
 test.describe('Color Palette', () => {
   test('finds the four real colours of a four-band image, once each', async ({ page }) => {
     const source = await makeImage(page, 'bands-png', 'bands.png');
-    await page.goto('/#/tool/color-palette');
+    await page.goto('/color-palette');
     await page.locator('#dz-file-input').first().setInputFiles([source]);
     await expect(page.locator('#process-btn.process-btn--ready')).toBeVisible();
     await page.locator('#process-btn').click();
@@ -381,30 +390,33 @@ function withExifOrientation(jpeg: Buffer, orientation: number): Buffer {
 test.describe('Image to PDF', () => {
   test('stores a JPEG as is instead of inflating it into a raw bitmap', async ({ page }) => {
     const source = await makeImage(page, 'noise-jpeg', 'photo.jpg');
-    const out = await runTool(page, 'image-to-pdf', [source], async () => {
-      await page.selectOption('#opt-pageSize', 'fit');
-    });
+    const out = await convert(page, 'image-to-pdf', source, 'PDF');
     // It used to be a flate-compressed RGB bitmap: about five times the JPEG.
     expect(out.length).toBeLessThan(source.buffer.length * 1.2);
     expect(out.includes(Buffer.from('/DCTDecode'))).toBe(true);
     const doc = await PDFDocument.load(out);
-    expect(doc.getPage(0).getSize()).toEqual({ width: 400, height: 300 });
+    // 96 px to the inch: 400 x 300 px.
+    expect(doc.getPage(0).getSize()).toEqual({ width: 300, height: 225 });
   });
 
   test('stands a phone photo (EXIF orientation 6) upright', async ({ page }) => {
     const source = await makeImage(page, 'noise-jpeg', 'phone.jpg');
     const turned = { ...source, buffer: withExifOrientation(source.buffer, 6) };
-    const out = await runTool(page, 'image-to-pdf', [turned], async () => {
-      await page.selectOption('#opt-pageSize', 'fit');
-    });
-    // Stored 400x300 but meant to be shown rotated: 300 wide, 400 tall.
-    expect((await PDFDocument.load(out)).getPage(0).getSize()).toEqual({ width: 300, height: 400 });
+    const out = await convert(page, 'image-to-pdf', turned, 'PDF');
+    // Stored 400x300 but meant to be shown rotated: 300 px wide, 400 px tall.
+    expect((await PDFDocument.load(out)).getPage(0).getSize()).toEqual({ width: 225, height: 300 });
   });
 
-  test('keeps the transparency of a PNG', async ({ page }) => {
+  test('fills the transparency of a PNG with white, not black', async ({ page }) => {
     const source = await makeImage(page, 'transparent-png', 'logo.png');
-    const out = await runTool(page, 'image-to-pdf', [source]);
-    expect(out.includes(Buffer.from('/SMask'))).toBe(true);
+    const out = await convert(page, 'image-to-pdf', source, 'PDF');
+    const doc = await PDFDocument.load(out);
+    const image = doc.context
+      .enumerateIndirectObjects()
+      .map(([, object]) => object)
+      .find((object) => object instanceof PDFRawStream && String(object.dict).includes('/Image'));
+    const jpeg = Buffer.from((image as PDFRawStream).contents);
+    expect(Math.min(...(await pixelAt(page, jpeg, 'image/jpeg', 3, 3)))).toBeGreaterThan(240);
   });
 });
 
@@ -413,13 +425,20 @@ const pngSize = (png: Buffer) => ({ width: png.readUInt32BE(16), height: png.rea
 test.describe('PDF to Image', () => {
   test('renders at 150 dpi by default and honours the resolution setting', async ({ page }) => {
     const source = pdfUpload('a4.pdf', await textPdf(1));
-    const normal = await runTool(page, 'pdf-to-image', [source]);
+    const normal = await convert(page, 'pdf-to-image', source, 'PNG');
     // A4 is 595 x 842 pt: 150 dpi => 1240 x 1754 (it was fixed at 108 dpi, 893 x 1263).
     expect(pngSize(normal)).toEqual({ width: 1240, height: 1754 });
 
-    const print = await runTool(page, 'pdf-to-image', [source], async () => {
-      await page.selectOption('#pti-resolution', '300');
-    });
+    const card = page.locator('.card', { has: page.getByText('PNG', { exact: true }) });
+    await card.locator('.card__zoom').click();
+    await page.selectOption('#opt-dpi', '300');
+    await page.getByRole('button', { name: 'Convert again' }).click();
+    await expect(card.locator('.card__btn')).toHaveText('Save', { timeout: 30_000 });
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      card.locator('.card__btn').click(),
+    ]);
+    const print = await readFile(await download.path());
     expect(pngSize(print)).toEqual({ width: 2479, height: 3508 });
   });
 });

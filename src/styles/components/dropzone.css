@@ -184,3 +184,20 @@
 .dropzone__input {
   display: none;
 }
+
+/* On the home page the zone sits above the tools and must not push them off the screen. */
+.dropzone--home {
+  min-height: 0;
+  padding: var(--space-lg);
+  margin-bottom: var(--space-2xl);
+}
+
+.dropzone--home .dropzone__icon,
+.dropzone--home .dropzone__subtitle,
+.dropzone--home .dropzone__accepts {
+  display: none;
+}
+
+.dropzone--home .dropzone__title {
+  margin-bottom: var(--space-md);
+}

@@ -1,7 +1,6 @@
 import type { WorkerRequest, WorkerResponse } from '../types';
 import { cancelEngine } from '../tools/engine/engine';
 import { getToolById } from '../tools/registry';
-import { validateToolOptions } from '../tools/optionsSchema';
 import { readResult, deleteResult } from './opfs';
 import { prepareFiles } from './svgRaster';
 
@@ -144,10 +143,14 @@ function dispatchToWorker(
  * Validates options against the schema derived from the tool's own declaration,
  * so what the UI offers and what the worker receives can never disagree.
  */
-function checkedOptions(toolId: string, options: Record<string, unknown>): Record<string, unknown> {
+async function checkedOptions(
+  toolId: string,
+  options: Record<string, unknown>
+): Promise<Record<string, unknown>> {
   const tool = getToolById(toolId);
   if (!tool) return options;
 
+  const { validateToolOptions } = await import('../tools/optionsSchema');
   const result = validateToolOptions(tool, options);
   if (!result.ok) throw new Error(result.error);
   return result.options;
@@ -159,7 +162,7 @@ export async function runTool(
   options: Record<string, unknown>,
   onProgress: ProgressCallback
 ): Promise<ToolOutput> {
-  const checked = checkedOptions(toolId, options);
+  const checked = await checkedOptions(toolId, options);
   const request: WorkerRequest = {
     id: String(++idCounter),
     toolId,
@@ -179,7 +182,7 @@ export async function runToolBatch(
   const total = files.length;
   if (total === 0) return [];
 
-  const validated = checkedOptions(toolId, options);
+  const validated = await checkedOptions(toolId, options);
   files = await prepareFiles(toolId, files);
 
   // Distribute files round-robin across pool workers

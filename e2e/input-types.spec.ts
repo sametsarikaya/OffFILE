@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
-import { pngFile } from './fixtures';
+import { convert, pngFile } from './fixtures';
 
 /**
  * Tools that could not be given a file at all: the drop zone's type filter had
@@ -27,7 +27,7 @@ const textFile = (name = 'notes.txt', body = 'Hello OffFile.\nSecond line.\n'): 
 });
 
 async function run(page: Page, tool: string, files: Upload[]): Promise<Buffer> {
-  await page.goto(`/#/tool/${tool}`);
+  await page.goto(`/${tool}`);
   await page.locator('#dz-file-input').first().setInputFiles(files);
   await expect(page.locator('#process-btn.process-btn--ready')).toBeVisible();
   await page.locator('#process-btn').click();
@@ -44,7 +44,7 @@ const pngSize = (b: Buffer) => ({ width: b.readUInt32BE(16), height: b.readUInt3
 
 test.describe('files the drop zone used to reject', () => {
   test('text-to-pdf takes a .txt file', async ({ page }) => {
-    const pdf = await PDFDocument.load(await run(page, 'text-to-pdf', [textFile()]));
+    const pdf = await PDFDocument.load(await convert(page, 'text-to-pdf', textFile(), 'PDF'));
     expect(pdf.getPageCount()).toBeGreaterThanOrEqual(1);
   });
 
@@ -58,7 +58,7 @@ test.describe('files the drop zone used to reject', () => {
   test('extract-zip takes a .zip file', async ({ page }) => {
     const source = new JSZip().file('one.txt', 'one').file('two.txt', 'two');
     const buffer = await source.generateAsync({ type: 'nodebuffer' });
-    await page.goto('/#/tool/extract-zip');
+    await page.goto('/extract-zip');
     await page
       .locator('#dz-file-input')
       .first()
@@ -76,23 +76,14 @@ test.describe('files the drop zone used to reject', () => {
 });
 
 test.describe('SVG input', () => {
-  test('svg-to-png renders the SVG at the chosen scale', async ({ page }) => {
-    const png = await run(page, 'svg-to-png', [svgFile()]);
+  test('svg-to-png renders the SVG at its own size', async ({ page }) => {
+    const png = await convert(page, 'svg-to-png', svgFile(), 'PNG');
     expect(isPng(png)).toBe(true);
-    expect(pngSize(png)).toEqual({ width: 240, height: 160 }); // 120x80 at the default 2x
+    expect(pngSize(png)).toEqual({ width: 120, height: 80 });
   });
 
   test('image-convert converts an SVG at its own size', async ({ page }) => {
-    await page.goto('/#/tool/image-convert');
-    await page.locator('#dz-file-input').first().setInputFiles([svgFile()]);
-    await page.selectOption('#opt-format', 'image/png');
-    await page.locator('#process-btn.process-btn--ready').click();
-    await expect(page.locator('#download-btn')).toBeVisible({ timeout: 30_000 });
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      page.locator('#download-btn').click(),
-    ]);
-    const png = await readFile(await download.path());
+    const png = await convert(page, 'image-convert', svgFile(), 'PNG');
     expect(isPng(png)).toBe(true);
     expect(pngSize(png)).toEqual({ width: 120, height: 80 });
   });
@@ -105,13 +96,14 @@ test.describe('SVG input', () => {
   });
 
   test('a broken SVG fails with a readable message, not a crash', async ({ page }) => {
-    await page.goto('/#/tool/svg-to-png');
+    await page.goto('/svg-to-png');
     await page
       .locator('#dz-file-input')
       .first()
       .setInputFiles({ name: 'bad.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg') });
-    await page.locator('#process-btn.process-btn--ready').click();
-    await expect(page.locator('#error-state')).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator('.error-area__details')).toContainText('SVG');
+    // It used to go round the same targets forever.
+    await expect(page.getByRole('alert')).toContainText('bad.svg could not be converted', {
+      timeout: 25_000,
+    });
   });
 });
