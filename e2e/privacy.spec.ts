@@ -32,7 +32,7 @@ test.describe('privacy guarantees', () => {
   test('processes a file without contacting any other host', async ({ page }) => {
     const external = recordRequests(page);
 
-    await page.goto('/#/tool/image-grayscale');
+    await page.goto('/image-grayscale');
     await page.locator('#dz-file-input').first().setInputFiles([pngFile()]);
     await page.locator('#process-btn').click();
     await expect(page.locator('#download-btn')).toBeVisible({ timeout: 30_000 });
@@ -96,7 +96,7 @@ test.describe('privacy guarantees', () => {
 
 test.describe('large file handling', () => {
   test('keeps results in OPFS rather than main-thread memory', async ({ page }) => {
-    await page.goto('/#/tool/merge-pdf');
+    await page.goto('/merge-pdf');
 
     const before = await page.evaluate(
       () => 'storage' in navigator && 'getDirectory' in navigator.storage

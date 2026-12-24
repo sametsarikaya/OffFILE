@@ -1,16 +1,12 @@
 import type { Tool } from '../../types';
-import * as pdfjsLib from 'pdfjs-dist';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url
-).href;
+import { loadPdfjs } from '../../utils/pdfjs';
 
 const THUMB_LONG = 160; // px - longest dimension of thumbnail
 
 /** Render all PDF pages as data URL strings (canvas cloneNode loses pixel data). */
 async function renderPdfThumbs(file: File): Promise<{ dataUrl: string; pageNum: number }[]> {
   const buffer = await file.arrayBuffer();
+  const pdfjsLib = await loadPdfjs();
   const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
   const total = pdf.numPages;
   const result: { dataUrl: string; pageNum: number }[] = [];

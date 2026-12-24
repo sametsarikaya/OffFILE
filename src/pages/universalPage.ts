@@ -1,9 +1,10 @@
 import { createNavbar } from '../components/navbar';
 import { mountBench } from '../components/bench';
 import { getAllTools } from '../tools/registry';
-import { buildHomeHash } from '../utils/hash';
+import { searchFromPage } from '../utils/route';
 import { clearElement } from '../utils/dom';
 import { setPageCleanup } from './toolSession';
+import { takeWaitingFiles } from './openFiles';
 
 /** Universal mode: one page that accepts any file and offers every target the engines know. */
 export function renderUniversalPage(app: HTMLElement): void {
@@ -11,9 +12,7 @@ export function renderUniversalPage(app: HTMLElement): void {
   app.appendChild(
     createNavbar({
       searchPlaceholder: `Search in ${getAllTools().length} tools...`,
-      onSearchInput: (query) => {
-        window.location.hash = buildHomeHash(query);
-      },
+      onSearchInput: searchFromPage,
     })
   );
 
@@ -42,5 +41,5 @@ export function renderUniversalPage(app: HTMLElement): void {
   main.appendChild(container);
   app.appendChild(main);
 
-  setPageCleanup(mountBench(workArea, { spec: null, color: '#04b8ff' }));
+  setPageCleanup(mountBench(workArea, { spec: null, color: '#04b8ff', files: takeWaitingFiles() }));
 }

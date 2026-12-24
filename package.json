@@ -1,7 +1,7 @@
 {
   "name": "offfile",
   "version": "0.13.1",
-  "description": "Privacy-first browser-based file tools. No uploads, no servers, 100% offline.",
+  "description": "Privacy-first browser-based file tools. No uploads, no accounts, no server.",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -51,10 +51,9 @@
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",
-    "jspdf": "^4.2.1",
     "jszip": "^3.10.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.10.38",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   }
 }

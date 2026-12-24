@@ -1,5 +1,6 @@
 import type { Tool } from '../types';
 import { escapeHtml } from '../utils/escapeHtml';
+import { toolPath } from '../utils/route';
 import { isFavorite, toggleFavorite } from '../utils/favorites';
 
 /**
@@ -37,7 +38,7 @@ export function createToolCard(tool: Tool, index = 0): HTMLElement {
       ${tool.icon}<!-- trusted: tool.icon is a static SVG from the internal registry, never user input -->
     </div>
     <h3 class="tool-card__title">
-      <a class="tool-card__link" href="#/tool/${escapeHtml(tool.id)}">${escapeHtml(tool.title)}</a>
+      <a class="tool-card__link" href="${escapeHtml(toolPath(tool.id))}">${escapeHtml(tool.title)}</a>
     </h3>
     <p class="tool-card__desc">${escapeHtml(tool.description)}</p>
   `;

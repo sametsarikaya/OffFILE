@@ -11,7 +11,7 @@ async function selectFiles(
 
 test.describe('end-to-end tool run', () => {
   test('processes an image and offers the result for download', async ({ page }) => {
-    await page.goto('/#/tool/image-grayscale');
+    await page.goto('/image-grayscale');
     await selectFiles(page, [pngFile()]);
 
     await expect(page.locator('#file-list')).toContainText('sample.png');
@@ -27,7 +27,7 @@ test.describe('end-to-end tool run', () => {
   });
 
   test('actually downloads the produced file', async ({ page }) => {
-    await page.goto('/#/tool/image-grayscale');
+    await page.goto('/image-grayscale');
     await selectFiles(page, [pngFile()]);
     await page.locator('#process-btn').click();
 
@@ -40,7 +40,7 @@ test.describe('end-to-end tool run', () => {
   });
 
   test('merges two PDFs', async ({ page }) => {
-    await page.goto('/#/tool/merge-pdf');
+    await page.goto('/merge-pdf');
     await selectFiles(page, [await pdfFile('a.pdf', 2), await pdfFile('b.pdf', 1)]);
 
     await expect(page.locator('#file-list')).toContainText('a.pdf');
@@ -54,7 +54,7 @@ test.describe('end-to-end tool run', () => {
   test('removes a selected file and returns to the drop zone when the last one goes', async ({
     page,
   }) => {
-    await page.goto('/#/tool/image-grayscale');
+    await page.goto('/image-grayscale');
     await selectFiles(page, [pngFile()]);
     await expect(page.locator('#file-list')).toBeVisible();
 
@@ -63,7 +63,7 @@ test.describe('end-to-end tool run', () => {
   });
 
   test('rejects a file whose type the tool does not accept', async ({ page }) => {
-    await page.goto('/#/tool/merge-pdf');
+    await page.goto('/merge-pdf');
     await selectFiles(page, [pngFile()]);
 
     await expect(page.locator('.toast--error')).toBeVisible();
@@ -72,7 +72,7 @@ test.describe('end-to-end tool run', () => {
   });
 
   test('starts over after a run', async ({ page }) => {
-    await page.goto('/#/tool/image-grayscale');
+    await page.goto('/image-grayscale');
     await selectFiles(page, [pngFile()]);
     await page.locator('#process-btn').click();
     await expect(page.locator('#download-btn')).toBeVisible({ timeout: 30_000 });
@@ -84,7 +84,7 @@ test.describe('end-to-end tool run', () => {
   test('runs a batch across the worker pool and returns a ZIP', async ({ page }) => {
     // image-grayscale takes one file at a time, so several files put the page
     // into batch mode and spread the work over the pool.
-    await page.goto('/#/tool/image-grayscale');
+    await page.goto('/image-grayscale');
     // The first drop zone is single-file; the "Add Files for Batch" zone that
     // appears afterwards accepts the rest.
     await selectFiles(page, [pngFile('one.png')]);
@@ -108,7 +108,7 @@ test.describe('end-to-end tool run', () => {
   });
 
   test('generates a QR code without any file input', async ({ page }) => {
-    await page.goto('/#/tool/qr-code');
+    await page.goto('/qr-code');
     await expect(page.locator('#drop-zone')).toHaveCount(0);
 
     const textField = page.locator('#opt-text, [name="text"], input[type="text"]').first();

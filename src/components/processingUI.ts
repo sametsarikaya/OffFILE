@@ -1,6 +1,5 @@
 import { formatFileSize } from './dropZone';
 import { escapeHtml } from '../utils/escapeHtml';
-import JSZip from 'jszip';
 
 interface DownloadEntry {
   filename: string;
@@ -294,6 +293,7 @@ function setupDownloadAllButton(
     btn.textContent = 'Preparing ZIP...';
 
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       zip.file(defaultName, blob);
       extraUrls.forEach((entry) => {

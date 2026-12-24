@@ -1,5 +1,6 @@
 import { createNavbar } from '../components/navbar';
 import { createToolGrid } from '../components/toolGrid';
+import { createDropZone } from '../components/dropZone';
 import { createFooter } from '../components/footer';
 import {
   showShortcutsModal,
@@ -9,7 +10,9 @@ import {
 import { getAllTools, getToolById, getToolsByCategory, categories } from '../tools/registry';
 import { getFavoriteIds, isFavorite } from '../utils/favorites';
 import { getRecentToolIds } from '../utils/recentTools';
-import { getHomeSearchQuery, buildHomeHash } from '../utils/hash';
+import { homePath, parseRoute } from '../utils/route';
+import { searchTools } from '../utils/searchTools';
+import { openInUniversal } from './openFiles';
 import { isInputFocused, onRouteKeyDown, clearElement } from '../utils/dom';
 import { announce } from '../utils/a11y';
 import type { Tool } from '../types';
@@ -24,7 +27,8 @@ const CLOCK_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" stroke-width
 </svg>`;
 
 export function renderHome(app: HTMLElement): void {
-  const initialQuery = getHomeSearchQuery(window.location.hash || '#/');
+  const route = parseRoute(window.location);
+  const initialQuery = route.page === 'home' ? route.query : '';
 
   clearElement(app);
 
@@ -45,6 +49,9 @@ export function renderHome(app: HTMLElement): void {
   const container = document.createElement('div');
   container.className = 'container';
   container.appendChild(createHero());
+
+  const dropZone = createHomeDropZone();
+  container.appendChild(dropZone);
 
   const favoritesSlot = createSlot('favorites-slot');
   container.appendChild(favoritesSlot);
@@ -68,12 +75,12 @@ export function renderHome(app: HTMLElement): void {
   applySearch = createSearchHandler({
     container,
     footer,
-    hideWhileSearching: [favoritesSlot, recentSlot, ...categorySections],
+    hideWhileSearching: [dropZone, favoritesSlot, recentSlot, ...categorySections],
   });
-  if (initialQuery) applySearch(initialQuery);
-
   main.appendChild(container);
   app.appendChild(main);
+  // Hiding the sections only works once they are in the document.
+  if (initialQuery) applySearch(initialQuery);
 
   onRouteKeyDown((e) => {
     if (e.key === '?' && !isInputFocused()) {
@@ -99,6 +106,19 @@ function createHero(): HTMLElement {
     </p>
   `;
   return hero;
+}
+
+/** Any file: the Universal page takes over from here. */
+function createHomeDropZone(): HTMLElement {
+  const zone = createDropZone({
+    acceptedTypes: '*/*',
+    multiple: true,
+    color: '#04b8ff',
+    onFiles: openInUniversal,
+  });
+  zone.classList.add('dropzone--home');
+  zone.querySelector('.dropzone__title')!.textContent = 'Drop files to convert';
+  return zone;
 }
 
 function createSlot(id: string): HTMLElement {
@@ -214,9 +234,7 @@ function createSearchHandler(ctx: SearchContext): (query: string) => void {
 
     if (!needle) return;
 
-    const matched = getAllTools().filter(
-      (t) => t.title.toLowerCase().includes(needle) || t.description.toLowerCase().includes(needle)
-    );
+    const matched = searchTools(getAllTools(), query);
 
     resultSection = document.createElement('section');
     resultSection.className = 'category-section';
@@ -264,8 +282,8 @@ function setSectionsHidden(sections: HTMLElement[], hidden: boolean): void {
 const hiddenAnchors = new WeakMap<HTMLElement, Comment>();
 
 function syncUrl(query: string): void {
-  const target = buildHomeHash(query);
-  if ((window.location.hash || '#/') !== target) {
+  const target = homePath(query);
+  if (window.location.pathname + window.location.search !== target) {
     window.history.replaceState(null, '', target);
   }
 }

@@ -1,3 +1,5 @@
+import { ROUTE_CHANGE } from './route';
+
 /** True when the user is typing in an input, textarea, select or editable element. */
 export function isInputFocused(): boolean {
   const el = document.activeElement;
@@ -26,7 +28,7 @@ export function clearElement(el: HTMLElement): void {
  */
 export function onRouteKeyDown(handler: (e: KeyboardEvent) => void): void {
   document.addEventListener('keydown', handler);
-  window.addEventListener('hashchange', () => document.removeEventListener('keydown', handler), {
+  window.addEventListener(ROUTE_CHANGE, () => document.removeEventListener('keydown', handler), {
     once: true,
   });
 }

@@ -1,4 +1,3 @@
-import { PDFDocument } from 'pdf-lib';
 import { createEngineTool } from '../engine/engineTool';
 import { packResult } from '../engine/engine';
 
@@ -23,6 +22,7 @@ export default createEngineTool({
   defaultTarget: 'pdf',
   async pack(out) {
     if (out.length === 1) return packResult(out);
+    const { PDFDocument } = await import('pdf-lib');
     const merged = await PDFDocument.create();
     for (const f of out) {
       const doc = await PDFDocument.load(f.bytes);
