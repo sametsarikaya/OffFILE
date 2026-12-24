@@ -1,0 +1,742 @@
+Build scripts for the WebAssembly engines compiled from source
+These scripts fetch the pinned upstream sources and rebuild ffmpeg.wasm (FFmpeg, LAME and others) and magick.wasm
+(ImageMagick, libheif, libde265, LibRaw and others) with Emscripten, and patch the occt-import-js loader.
+
+
+==============================================================================
+FILE engines/ffmpeg/build/01-fetch.sh
+==============================================================================
+#!/usr/bin/env bash
+# Fetch the exact upstream sources. Re-runnable: existing clones are left alone.
+set -euo pipefail
+. "$(dirname "$0")/env.sh"
+mkdir -p "$SRC"; cd "$SRC"
+get() { # name url ref commit
+  if [ ! -d "$1/.git" ]; then git clone -q --depth 1 ${3:+-b "$3"} "$2" "$1"; fi
+  have=$(git -C "$1" rev-parse HEAD)
+  if [ "$have" != "$4" ]; then echo "!! $1 is at $have, expected $4"; exit 1; fi
+  echo "ok $1 $have"
+}
+get ffmpeg https://github.com/FFmpeg/FFmpeg          n8.1.4  b591b1fc0f69af869a2462963b96ef8aeeb456b6
+get lame   https://github.com/lameproject/lame       ""      1f5cc9487284d5950343aa5d4f70de433468070a
+get opus   https://github.com/xiph/opus              v1.6.1  22244de5a79bd1d6d623c32e72bf1954b56235be
+get vorbis https://github.com/xiph/vorbis            v1.3.7  0657aee69dec8508a0011f47f3b69d7538e9d262
+get ogg    https://github.com/xiph/ogg               v1.3.6  be05b13e98b048f0b5a0f5fa8ce514d56db5f822
+get libvpx https://github.com/webmproject/libvpx     v1.17.0 6df3ec34557879fff673706f4a1d9fbd0f3a6f0e
+# zlib: for this build the tree was copied (without .git) from the ImageMagick engine's clone of
+# https://github.com/ImageMagick/zlib at commit 7ac4b95dcd62251e3a7d9e5e7118e54bb8e77677 (zlib.h says 1.4).
+# A fresh rebuild clones the same commit.
+if [ -f zlib/zlib.h ] && [ ! -d zlib/.git ]; then echo "ok zlib (copied tree, $(grep -m1 'define ZLIB_VERSION' zlib/zlib.h))"
+else
+  [ -d zlib/.git ] || { git clone -q https://github.com/ImageMagick/zlib zlib && git -C zlib checkout -q 7ac4b95dcd62251e3a7d9e5e7118e54bb8e77677; }
+  echo "ok zlib $(git -C zlib rev-parse HEAD)"
+fi
+
+
+==============================================================================
+FILE engines/ffmpeg/build/02-libs.sh
+==============================================================================
+#!/usr/bin/env bash
+# Build the codec libraries as static wasm libraries into $PREFIX.
+# Usage: ./02-libs.sh [zlib|ogg|vorbis|opus|lame|vpx ...]   (default: all)
+set -euo pipefail
+. "$(dirname "$0")/env.sh"
+mkdir -p "$PREFIX/lib" "$PREFIX/include" "$WORK/libbuild-$TAG"
+LB="$WORK/libbuild-$TAG"
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+CONF_COMMON=(--host=wasm32-unknown-emscripten --prefix="$PREFIX" --disable-shared --enable-static --disable-dependency-tracking)
+
+do_zlib() {  # zlib has a tiny core; compile it directly (no gz file API needed)
+  rm -rf "$LB/zlib"; mkdir -p "$LB/zlib"; cd "$LB/zlib"
+  for f in adler32 compress crc32 deflate infback inffast inflate inftrees trees uncompr zutil; do
+    emcc $CFLAGS_COMMON -DHAVE_UNISTD_H -DHAVE_STDARG_H -I"$SRC/zlib" -c "$SRC/zlib/$f.c" -o $f.o
+  done
+  emar rcs "$PREFIX/lib/libz.a" *.o
+  cp "$SRC/zlib/zlib.h" "$SRC/zlib/zconf.h" "$PREFIX/include/"
+}
+autotools() { # name, extra configure args...
+  local name=$1; shift
+  rm -rf "$LB/$name"; mkdir -p "$LB/$name"; cd "$LB/$name"
+  CFLAGS="$CFLAGS_COMMON" emconfigure "$SRC/$name/configure" "${CONF_COMMON[@]}" "$@"
+  emmake make -j"$JOBS"
+  emmake make install
+}
+cmk() { # name, extra cmake args...   (the Xiph libraries ship CMake files; no autotools needed)
+  local name=$1; shift
+  rm -rf "$LB/$name"; mkdir -p "$LB/$name"; cd "$LB/$name"
+  emcmake cmake "$SRC/$name" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_PREFIX_PATH="$PREFIX" \
+    -DCMAKE_C_FLAGS="$CFLAGS_COMMON" -DCMAKE_C_FLAGS_RELEASE="-DNDEBUG" -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "$@"
+  emmake make -j"$JOBS"
+  emmake make install
+}
+do_ogg()    { cmk ogg -DINSTALL_DOCS=OFF; }
+do_vorbis() { cmk vorbis -DOGG_INCLUDE_DIR="$PREFIX/include" -DOGG_LIBRARY="$PREFIX/lib/libogg.a"; }
+do_opus()   { cmk opus -DOPUS_DISABLE_INTRINSICS=ON -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_STACK_PROTECTOR=OFF -DOPUS_FORTIFY_SOURCE=OFF -DOPUS_HARDENING=OFF -DOPUS_INSTALL_CMAKE_CONFIG_MODULE=OFF; }
+# LAME's config.sub predates wasm. Any host name it knows gives the same plain C build, except x86, which switches on assembly hooks
+do_lame()   { CONF_COMMON[0]=--host=arm-unknown-linux-gnu; autotools lame --disable-frontend --disable-decoder --disable-analyzer-hooks --disable-gtktest --disable-nasm; }
+do_vpx() {   # the VP8/VP9 encoders are the slowest part of a video job: always -O3, whatever $OPT is
+  local CFLAGS_COMMON="${CFLAGS_COMMON/$OPT/-O3}"
+  rm -rf "$LB/vpx"; mkdir -p "$LB/vpx"; cd "$LB/vpx"
+  CFLAGS="$CFLAGS_COMMON" LDFLAGS="" emconfigure "$SRC/libvpx/configure" --prefix="$PREFIX" --target=generic-gnu \
+    --disable-multithread --disable-runtime-cpu-detect --disable-examples --disable-tools --disable-docs --disable-unit-tests \
+    --disable-webm-io --disable-libyuv --disable-vp8-decoder --disable-vp9-decoder --enable-vp8-encoder --enable-vp9-encoder \
+    --disable-shared --enable-static --disable-optimizations --extra-cflags="$CFLAGS_COMMON"
+  emmake make -j"$JOBS"
+  emmake make install
+}
+for t in ${@:-zlib ogg vorbis opus lame vpx}; do echo "=== $t"; (do_$t); done
+ls -la "$PREFIX/lib"
+
+
+==============================================================================
+FILE engines/ffmpeg/build/03-ffmpeg.sh
+==============================================================================
+#!/usr/bin/env bash
+# Configure FFmpeg (LGPL, no threads, no assembly) and build its libraries. Re-runnable.
+# Codec libraries found in $PREFIX/lib are switched on automatically (run 02-libs.sh first).
+set -euo pipefail
+. "$(dirname "$0")/env.sh"
+mkdir -p "$BUILD"; cd "$BUILD"
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+
+MUXERS=(wav flac mp3 ogg opus oga ipod mp4 mov matroska matroska_audio webm avi gif mpeg1system mpeg2vob mpeg2video mpeg1video
+        ac3 asf adts mp2 aiff au caf image2 image2pipe rawvideo null mjpeg mpegts flv tgp m4v pcm_s16le)
+ENCODERS=(pcm_s16le pcm_s24le pcm_s32le pcm_f32le pcm_u8 pcm_s16be pcm_s24be pcm_s32be pcm_f32be pcm_s8 pcm_alaw pcm_mulaw
+          flac aac ac3 wmav2 mp2 alac
+          mpeg4 mjpeg mpeg1video mpeg2video gif msmpeg4v3 wmv2 flv h263 rawvideo bmp png)
+FILTERS=(aresample scale format aformat fps palettegen paletteuse volume atrim trim setpts asetpts pad crop null anull
+         split asplit setsar setdar hflip vflip rotate transpose yadif bwdif pan amerge amix concat select aselect
+         apad atempo color nullsrc anullsrc overlay)
+EXT=()
+[ -f "$PREFIX/lib/libz.a" ]       && EXT+=(--enable-zlib)
+[ -f "$PREFIX/lib/libmp3lame.a" ] && EXT+=(--enable-libmp3lame --enable-encoder=libmp3lame)
+[ -f "$PREFIX/lib/libvorbis.a" ]  && EXT+=(--enable-libvorbis --enable-encoder=libvorbis)
+[ -f "$PREFIX/lib/libopus.a" ]    && EXT+=(--enable-libopus --enable-encoder=libopus)
+[ -f "$PREFIX/lib/libvpx.a" ]     && EXT+=(--enable-libvpx --enable-encoder=libvpx_vp8 --enable-encoder=libvpx_vp9)
+
+join() { local IFS=,; echo "$*"; }
+
+# ---------------------------------------------------------------------------------------------
+# HEVC (H.265) DECODING. This is the one line to delete if legal asks for HEVC to be removed.
+# With it empty, HEVC files are still recognised and can be repacked, but not decoded.
+HEVC_DECODER=(--enable-decoder=hevc)
+# No HEVC or H.264 *encoder* is built in any case (none is in the ENCODERS list above, and no
+# libx264/libx265/OpenH264 is linked).
+# ---------------------------------------------------------------------------------------------
+
+"$SRC/ffmpeg/configure" \
+  --prefix="$PREFIX" --target-os=none --arch=wasm32 --enable-cross-compile \
+  --cc=emcc --cxx=em++ --objcc=emcc --dep-cc=emcc --ar=emar --ranlib=emranlib --nm=emnm --strip=true \
+  --pkg-config=pkg-config --pkg-config-flags=--static \
+  --extra-cflags="$CFLAGS_COMMON -I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib" --optflags="$OPT" \
+  --disable-autodetect --disable-programs --disable-doc --disable-debug --disable-stripping \
+  --disable-pthreads --disable-w32threads --disable-os2threads \
+  --disable-asm --disable-simd128 --disable-runtime-cpudetect \
+  --disable-avdevice --disable-network --disable-hwaccels \
+  --disable-protocols --enable-protocol=file,pipe \
+  --disable-muxers --enable-muxer="$(join "${MUXERS[@]}")" \
+  --disable-encoders --enable-encoder="$(join "${ENCODERS[@]}")" \
+  --disable-filters --enable-filter="$(join "${FILTERS[@]}")" \
+  --disable-decoder=hevc "${HEVC_DECODER[@]}" \
+  "${EXT[@]}" \
+  ${EXTRA_CONFIGURE:-}
+
+# The ffmpeg command-line program needs threads since FFmpeg 7, so configure refuses to enable
+# it without them. Its sources are compiled by 04-link.sh against a cooperative pthread shim.
+emmake make -j"$JOBS"
+emmake make install-libs install-headers >/dev/null
+grep -E '^(License|libavcodec|external)' -n ffbuild/config.log | head -3 || true
+
+
+==============================================================================
+FILE engines/ffmpeg/build/04-link.sh
+==============================================================================
+#!/usr/bin/env bash
+# Compile the ffmpeg command-line program against the fiber shim and link everything into
+# one ES module + one wasm file. Output: $WORK/out-$TAG/ffmpeg.mjs and ffmpeg.wasm
+# Set DEBUG=1 for a checking build (assertions, Asyncify checks) used to validate the fiber list.
+set -euo pipefail
+. "$(dirname "$0")/env.sh"
+OUT="$WORK/out-$TAG${DEBUG:+-debug}${NODE:+-node}"   # NODE=1: a copy that also runs under Node, for try.mjs
+OBJ="$WORK/fftools-$TAG"
+mkdir -p "$OUT" "$OBJ"
+F="$SRC/ffmpeg"
+CPP=(-I"$BUILD" -I"$F" -I"$F/compat/stdbit" -fno-math-errno -fno-signed-zeros -mstack-alignment=16 -I"$F/fftools" -I"$HERE" -I"$PREFIX/include" -D_ISOC11_SOURCE -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE
+     -D_POSIX_C_SOURCE=200112 -D_XOPEN_SOURCE=600 -std=c17 -Wno-deprecated-declarations -Wno-pointer-sign -Wno-switch)
+TOOLS=(ffmpeg ffmpeg_dec ffmpeg_demux ffmpeg_enc ffmpeg_filter ffmpeg_hw ffmpeg_mux ffmpeg_mux_init ffmpeg_opt ffmpeg_sched
+       sync_queue thread_queue cmdutils opt_common graph/graphprint
+       textformat/avtextformat textformat/tf_compact textformat/tf_default textformat/tf_flat textformat/tf_ini textformat/tf_json
+       textformat/tf_mermaid textformat/tf_xml textformat/tw_avio textformat/tw_buffer textformat/tw_stdout)
+OBJS=()
+for t in "${TOOLS[@]}"; do
+  o="$OBJ/${t//\//_}.o"; extra=()
+  [ "$t" = ffmpeg ] && extra=(-Dmain=ffmpeg_main)
+  emcc $CFLAGS_COMMON "${CPP[@]}" -include "$HERE/ix_pthread.h" "${extra[@]}" -c "$F/fftools/$t.c" -o "$o"
+  OBJS+=("$o")
+done
+for t in ix_pthread ix_threadmessage ix_main ix_stubs; do
+  emcc $CFLAGS_COMMON "${CPP[@]}" ${IX_TRACE:+-DIX_TRACE=$IX_TRACE} -include "$HERE/ix_pthread.h" -c "$HERE/$t.c" -o "$OBJ/$t.o"
+  OBJS+=("$OBJ/$t.o")
+done
+
+# Asyncify is limited to the functions of these objects: only they can be on the stack when a
+# fiber waits. The codecs are untouched, so they pay nothing in size or speed.
+emnm --defined-only "${OBJS[@]}" | awk '$2 ~ /^[TtWw]$/ {print $3}' | sort -u > "$OBJ/asyncify-only.txt"
+python3 - "$OBJ/asyncify-only.txt" "$OBJ/asyncify-only.json" <<'PY'
+import json,sys
+names=[l.strip() for l in open(sys.argv[1]) if l.strip()]
+names.append('dynCall_vi')   # the thunk through which JavaScript enters a new fiber
+json.dump(names, open(sys.argv[2],'w'))
+print(len(names), 'functions may be suspended')
+PY
+
+LIBS=(-L"$PREFIX/lib" -lavfilter -lavformat -lavcodec -lswresample -lswscale -lavutil)
+for l in mp3lame vorbisenc vorbis ogg opus vpx z; do [ -f "$PREFIX/lib/lib$l.a" ] && LIBS+=(-l$l); done
+
+FLAGS=(--no-entry -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=worker,web${NODE:+,node} -sDYNAMIC_EXECUTION=0
+  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=4294967296 -sSTACK_SIZE=2097152
+  -sASYNCIFY=1 -sASYNCIFY_ONLY=@"$OBJ/asyncify-only.json" -sASYNCIFY_STACK_SIZE=65536
+  -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -sWASM_BIGINT=1 -sTEXTDECODER=2
+  -sEXPORTED_FUNCTIONS=_ix_main,_ix_result,_malloc,_free
+  -sEXPORTED_RUNTIME_METHODS=FS,stringToUTF8,lengthBytesUTF8,HEAPU32
+  -sINCOMING_MODULE_JS_API=print,printErr,instantiateWasm,onAbort)
+if [ -n "${DEBUG:-}" ]; then FLAGS+=(-sASSERTIONS=2 -sSTACK_OVERFLOW_CHECK=2 -g2); fi
+
+emcc $OPT "${OBJS[@]}" "${LIBS[@]}" "${FLAGS[@]}" ${EXTRA_LINK:-} -o "$OUT/ffmpeg.mjs"
+ls -l "$OUT"; echo "gzip: $(gzip -9 -c "$OUT/ffmpeg.wasm" | wc -c)"
+
+
+==============================================================================
+FILE engines/ffmpeg/build/05-install.sh
+==============================================================================
+#!/usr/bin/env bash
+# Copy the linked build into the engine folder: the wasm to assets/, the Emscripten glue to glue/.
+set -euo pipefail
+. "$(dirname "$0")/env.sh"
+OUT="$WORK/out-$TAG"; E="$HERE/.."
+mkdir -p "$E/assets" "$E/glue"
+cp "$OUT/ffmpeg.wasm" "$E/assets/ffmpeg.wasm"
+cp "$OUT/ffmpeg.mjs" "$E/glue/ffmpeg.mjs"
+printf 'wasm %s bytes, gzip -9 %s bytes, glue %s bytes (%s)\n' "$(stat -c %s "$E/assets/ffmpeg.wasm")" "$(gzip -9 -c "$E/assets/ffmpeg.wasm" | wc -c)" "$(stat -c %s "$E/glue/ffmpeg.mjs")" "$OPT" | tee "$E/build/last-build.txt"
+
+
+==============================================================================
+FILE engines/ffmpeg/build/build-all.sh
+==============================================================================
+#!/usr/bin/env bash
+# Everything from source to engines/ffmpeg/assets/ffmpeg.wasm. About 25 minutes on 3 cores.
+set -euo pipefail
+cd "$(dirname "$0")"
+./01-fetch.sh      # exact upstream commits
+./02-libs.sh       # zlib, libogg, libvorbis, libopus, LAME, libvpx  -> static wasm libraries
+./03-ffmpeg.sh     # FFmpeg libraries (LGPL configuration)
+./04-link.sh       # ffmpeg command line + fiber shim, final link
+./05-install.sh    # copy into ../assets and ../glue
+
+
+==============================================================================
+FILE engines/ffmpeg/build/env.sh
+==============================================================================
+# Shared settings for the build scripts. Source it: `. ./env.sh`
+# WORK is the scratch folder (sources, object files); nothing there is shipped.
+export WORK="${WORK:-/root/work/ffmpeg}"
+export SRC="$WORK/src"
+export OPT="${OPT:--Oz}"                 # -Oz is what ships (libvpx alone is always -O3); -O3 was measured too, see NOTES.md
+export TAG="${OPT#-}"
+export PREFIX="$WORK/prefix-$TAG"        # where the codec libraries are installed
+export BUILD="$WORK/build-$TAG"          # FFmpeg object files
+export JOBS="${JOBS:-3}"
+export HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export EMSDK_QUIET=1
+. /opt/emsdk/emsdk_env.sh
+# no threads, no SIMD, no hand-written assembly anywhere
+export CFLAGS_COMMON="$OPT -fno-exceptions"
+
+
+==============================================================================
+FILE engines/ffmpeg/build/ix_main.c
+==============================================================================
+/* Entry point called from JavaScript. FFmpeg's own main() is renamed to ffmpeg_main at compile
+ * time (-Dmain=ffmpeg_main for fftools/ffmpeg.c). The result is kept in a variable because the
+ * call returns to JavaScript more than once while fibers switch. */
+#include <emscripten/emscripten.h>
+int ffmpeg_main(int argc, char **argv);
+static int result = -1000;
+EMSCRIPTEN_KEEPALIVE void ix_main(int argc, char **argv) { result = -1001; result = ffmpeg_main(argc, argv); }
+EMSCRIPTEN_KEEPALIVE int ix_result(void) { return result; }
+
+
+==============================================================================
+FILE engines/ffmpeg/build/ix_pthread.c
+==============================================================================
+/* Cooperative fibers behind the pthread names used by fftools. See ix_pthread.h. */
+#include <emscripten/fiber.h>
+#include <emscripten/emscripten.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include "ix_pthread.h"
+
+#define C_STACK   (1024 * 1024)   /* per fiber; decoders run on these */
+#define A_STACK   (128 * 1024)    /* saved locals of the fftools frames only */
+
+enum { RUNNABLE, WAITING, DONE };
+struct ix_thread {
+    emscripten_fiber_t fiber;
+    void *(*fn)(void *);
+    void *arg, *ret;
+    int state;
+    int timed, timed_out;          /* waiting with a deadline */
+    double deadline;               /* ms, emscripten_get_now() clock */
+    ix_cond_t *cond;               /* condition it is queued on, if any */
+    struct ix_thread *next;        /* run queue or condition queue */
+    struct ix_thread *tnext;       /* list of timed waiters */
+    struct ix_thread *joiner;
+    struct ix_thread *all;         /* every live thread, for the stall report */
+    const char *file; int line;    /* where it waits */
+    void *cstack, *astack;
+};
+
+static struct ix_thread main_thread, *current, *run_head, *run_tail, *timed, *all_threads;
+static int idle_wakes;             /* times in a row that only a timeout could run */
+
+static void fatal(const char *msg) {
+    fprintf(stderr, "ix_pthread: %s\n", msg);
+    abort();
+}
+static void init_main(void) {
+    if (current) return;
+    main_thread.astack = aligned_alloc(16, A_STACK);
+    emscripten_fiber_init_from_current_context(&main_thread.fiber, main_thread.astack, A_STACK);
+    main_thread.state = RUNNABLE;
+    main_thread.all = all_threads; all_threads = &main_thread;
+    current = &main_thread;
+}
+static void run_push(struct ix_thread *t) {
+    t->state = RUNNABLE; t->next = NULL;
+    if (run_tail) run_tail->next = t; else run_head = t;
+    run_tail = t;
+}
+static void cond_remove(ix_cond_t *c, struct ix_thread *t) {
+    struct ix_thread **pp = &c->head, *prev = NULL;
+    for (; *pp; prev = *pp, pp = &(*pp)->next) if (*pp == t) {
+        *pp = t->next; if (c->tail == t) c->tail = prev; break;
+    }
+    t->cond = NULL;
+}
+static void timed_remove(struct ix_thread *t) {
+    for (struct ix_thread **pp = &timed; *pp; pp = &(*pp)->tnext) if (*pp == t) { *pp = t->tnext; break; }
+    t->timed = 0;
+}
+static void wake_timeout(struct ix_thread *t) {
+    if (t->cond) cond_remove(t->cond, t);
+    timed_remove(t);
+    t->timed_out = 1;
+    run_push(t);
+}
+/* Give the processor to the next fiber. The caller has already queued or parked `current`. */
+static void schedule(void) {
+    struct ix_thread *self = current, *next;
+    if (timed) {                                  /* deadlines that have passed */
+        double now = emscripten_get_now();
+        for (struct ix_thread *t = timed, *n; t; t = n) { n = t->tnext; if (now >= t->deadline) wake_timeout(t); }
+    }
+    if (!run_head) {
+        /* Nobody can run. A timed waiter is the only thing that can still happen: wake the earliest. */
+        struct ix_thread *best = NULL;
+        for (struct ix_thread *t = timed; t; t = t->tnext) if (!best || t->deadline < best->deadline) best = t;
+        if (!best || ++idle_wakes > 200) {
+            for (struct ix_thread *t = all_threads; t; t = t->all)
+                if (t->state == WAITING) fprintf(stderr, "ix_pthread: thread %p waits at %s:%d\n", (void *)t, t->file ? t->file : "join", t->line);
+            fatal("deadlock: every thread is waiting");
+        }
+        wake_timeout(best);
+    } else if (run_head != self || run_head->next) {
+        idle_wakes = 0;
+    }
+    next = run_head; run_head = next->next; if (!run_head) run_tail = NULL; next->next = NULL;
+    if (next == self) {
+        static int spins;
+        if (++spins > 1000000) fatal("a thread spins on a lock that nobody can release");
+        return;
+    }
+#ifdef IX_TRACE
+    emscripten_log(EM_LOG_ERROR | EM_LOG_JS_STACK, "SWAP");
+    { static long n; if (++n > IX_TRACE) {
+        for (struct ix_thread *t = all_threads; t; t = t->all)
+            fprintf(stderr, "ix_pthread: thread %p fn %p state %d at %s:%d%s\n", (void *)t, (void *)t->fn, t->state, t->file ? t->file : "-", t->line, t == self ? " (running)" : "");
+        fatal("trace limit"); } }
+#endif
+    current = next;
+    emscripten_fiber_swap(&self->fiber, &next->fiber);
+}
+static void yield_runnable(void) { run_push(current); schedule(); }
+
+static void entry(void *p) {
+    struct ix_thread *t = p;
+    t->ret = t->fn(t->arg);
+    t->state = DONE;
+    if (t->joiner) run_push(t->joiner);
+    schedule();
+    fatal("a finished thread was resumed");
+}
+int ix_thread_create(ix_thread_t *out, const void *attr, void *(*fn)(void *), void *arg) {
+    struct ix_thread *t;
+    init_main();
+    t = calloc(1, sizeof(*t));
+    if (!t) return EAGAIN;
+    /* compiled code assumes a 16-byte aligned stack pointer (it ORs offsets into it) */
+    t->cstack = aligned_alloc(16, C_STACK); t->astack = aligned_alloc(16, A_STACK);
+    if (!t->cstack || !t->astack) { free(t->cstack); free(t->astack); free(t); return EAGAIN; }
+    t->fn = fn; t->arg = arg;
+    emscripten_fiber_init(&t->fiber, entry, t, t->cstack, C_STACK, t->astack, A_STACK);
+    t->all = all_threads; all_threads = t;
+    run_push(t);
+    *out = t;
+    return 0;
+}
+int ix_thread_join(ix_thread_t t, void **ret) {
+    init_main();
+    while (t->state != DONE) { t->joiner = current; current->state = WAITING; current->file = NULL; schedule(); }
+    if (ret) *ret = t->ret;
+    for (struct ix_thread **pp = &all_threads; *pp; pp = &(*pp)->all) if (*pp == t) { *pp = t->all; break; }
+    free(t->cstack); free(t->astack); free(t);
+    return 0;
+}
+int ix_mutex_init(ix_mutex_t *m, const void *attr) { m->locked = 0; return 0; }
+int ix_mutex_destroy(ix_mutex_t *m) { return 0; }
+int ix_mutex_lock(ix_mutex_t *m) {
+    if (m->locked) { init_main(); while (m->locked) yield_runnable(); }
+    m->locked = 1;
+    return 0;
+}
+int ix_mutex_unlock(ix_mutex_t *m) { m->locked = 0; return 0; }
+int ix_cond_init(ix_cond_t *c, const void *attr) { c->head = c->tail = NULL; return 0; }
+int ix_cond_destroy(ix_cond_t *c) { return 0; }
+int ix_cond_signal(ix_cond_t *c) {
+    struct ix_thread *t = c->head;
+    if (!t) return 0;
+    c->head = t->next; if (!c->head) c->tail = NULL;
+    t->cond = NULL;
+    if (t->timed) timed_remove(t);
+    run_push(t);
+    return 0;
+}
+int ix_cond_broadcast(ix_cond_t *c) { while (c->head) ix_cond_signal(c); return 0; }
+static int cond_wait(ix_cond_t *c, ix_mutex_t *m, int timed_wait, double deadline, const char *file, int line) {
+    struct ix_thread *self;
+    init_main();
+    self = current;
+    self->state = WAITING; self->next = NULL; self->cond = c; self->timed_out = 0; self->file = file; self->line = line;
+    if (c->tail) c->tail->next = self; else c->head = self;
+    c->tail = self;
+    if (timed_wait) { self->timed = 1; self->deadline = deadline; self->tnext = timed; timed = self; }
+    m->locked = 0;
+    schedule();
+    while (m->locked) yield_runnable();
+    m->locked = 1;
+    return self->timed_out ? ETIMEDOUT : 0;
+}
+int ix_cond_wait(ix_cond_t *c, ix_mutex_t *m, const char *file, int line) { return cond_wait(c, m, 0, 0, file, line); }
+int ix_cond_timedwait(ix_cond_t *c, ix_mutex_t *m, const struct timespec *abstime, const char *file, int line) {
+    struct timeval tv;
+    double ms;
+    gettimeofday(&tv, NULL);
+    ms = (abstime->tv_sec - tv.tv_sec) * 1000.0 + (abstime->tv_nsec / 1e6 - tv.tv_usec / 1e3);
+    if (ms < 0) ms = 0;
+    return cond_wait(c, m, 1, emscripten_get_now() + ms, file, line);
+}
+
+
+==============================================================================
+FILE engines/ffmpeg/build/ix_pthread.h
+==============================================================================
+/*
+ * Cooperative replacement for the few pthread calls used by FFmpeg's command-line program.
+ *
+ * Since FFmpeg 7 the ffmpeg program runs every demuxer, decoder, filter graph, encoder and muxer
+ * in its own thread. A web page without cross-origin isolation has no SharedArrayBuffer and so no
+ * wasm threads. This shim runs those "threads" as fibers on the one real thread: a fiber runs
+ * until it has to wait (condition variable, contended mutex, join), then the next one continues.
+ * It is force-included (-include) only when compiling fftools; the FFmpeg libraries themselves
+ * are built with --disable-pthreads and never see it.
+ *
+ * Same licence as FFmpeg's fftools (LGPL 2.1 or later).
+ */
+#ifndef IX_PTHREAD_H
+#define IX_PTHREAD_H
+#include <pthread.h>
+#include <time.h>
+
+struct ix_thread;
+typedef struct ix_thread *ix_thread_t;
+typedef struct ix_mutex { int locked; } ix_mutex_t;
+typedef struct ix_cond { struct ix_thread *head, *tail; } ix_cond_t;
+
+int ix_thread_create(ix_thread_t *t, const void *attr, void *(*fn)(void *), void *arg);
+int ix_thread_join(ix_thread_t t, void **ret);
+int ix_mutex_init(ix_mutex_t *m, const void *attr);
+int ix_mutex_destroy(ix_mutex_t *m);
+int ix_mutex_lock(ix_mutex_t *m);
+int ix_mutex_unlock(ix_mutex_t *m);
+int ix_cond_init(ix_cond_t *c, const void *attr);
+int ix_cond_destroy(ix_cond_t *c);
+int ix_cond_signal(ix_cond_t *c);
+int ix_cond_broadcast(ix_cond_t *c);
+int ix_cond_wait(ix_cond_t *c, ix_mutex_t *m, const char *file, int line);
+int ix_cond_timedwait(ix_cond_t *c, ix_mutex_t *m, const struct timespec *abstime, const char *file, int line);
+
+#define pthread_t               ix_thread_t
+#define pthread_mutex_t         ix_mutex_t
+#define pthread_cond_t          ix_cond_t
+#define pthread_create          ix_thread_create
+#define pthread_join            ix_thread_join
+#define pthread_mutex_init      ix_mutex_init
+#define pthread_mutex_destroy   ix_mutex_destroy
+#define pthread_mutex_lock      ix_mutex_lock
+#define pthread_mutex_unlock    ix_mutex_unlock
+#define pthread_cond_init       ix_cond_init
+#define pthread_cond_destroy    ix_cond_destroy
+#define pthread_cond_signal     ix_cond_signal
+#define pthread_cond_broadcast  ix_cond_broadcast
+/* the call site is recorded so that a stall can be reported with the place each thread waits at */
+#define pthread_cond_wait(c, m)          ix_cond_wait(c, m, __FILE__, __LINE__)
+#define pthread_cond_timedwait(c, m, t)  ix_cond_timedwait(c, m, t, __FILE__, __LINE__)
+
+/* libavutil's message queue is compiled out without threads; fftools gets a private working copy
+ * (ix_threadmessage.c) under other names. */
+#define av_thread_message_queue_alloc        ix_tmq_alloc
+#define av_thread_message_queue_free         ix_tmq_free
+#define av_thread_message_queue_send         ix_tmq_send
+#define av_thread_message_queue_recv         ix_tmq_recv
+#define av_thread_message_queue_set_err_send ix_tmq_set_err_send
+#define av_thread_message_queue_set_err_recv ix_tmq_set_err_recv
+#define av_thread_message_queue_set_free_func ix_tmq_set_free_func
+#define av_thread_message_queue_nb_elems     ix_tmq_nb_elems
+#define av_thread_message_flush              ix_tmq_flush
+#endif
+
+
+==============================================================================
+FILE engines/ffmpeg/build/ix_stubs.c
+==============================================================================
+/* fftools/resources (the HTML page for -print_graphs) is left out: it needs host tools to embed
+ * the page and is of no use here. graphprint.c asks for it through these two calls. */
+#include <stddef.h>
+char *ff_resman_get_string(int resource_id) { return NULL; }
+void ff_resman_uninit(void) {}
+
+
+==============================================================================
+FILE engines/ffmpeg/build/ix_threadmessage.c
+==============================================================================
+/* A working copy of libavutil's thread message queue for fftools: the library copy is compiled
+ * out when FFmpeg is configured without threads. Built with ix_pthread.h force-included. */
+#include "config.h"
+#undef HAVE_THREADS
+#define HAVE_THREADS 1
+#include "libavutil/threadmessage.c"
+
+
+==============================================================================
+FILE engines/ffmpeg/build/last-build.txt
+==============================================================================
+wasm 11671733 bytes, gzip -9 5321960 bytes, glue 78608 bytes (-Oz)
+
+
+==============================================================================
+FILE engines/magick/build/build.sh
+==============================================================================
+#!/bin/bash
+# Rebuilds engines/magick/assets/magick.wasm + magick-glue.mjs from upstream source.
+# Usage: build.sh [step ...]   (no args = everything). Re-runnable; each step leaves a stamp.
+# Needs: emsdk (7.0.1 used), cmake, ninja, autotools, pkg-config, git.
+set -e
+HERE="$(cd "$(dirname "$0")"; pwd -P)"
+W=${MAGICK_WORK:-/root/work/magick}
+S=$W/src; B=$W/build; P=$W/prefix; J=${JOBS:-3}
+mkdir -p $S $B $P/lib/pkgconfig $W/stamps
+source ${EMSDK_DIR:-/opt/emsdk}/emsdk_env.sh >/dev/null 2>&1
+OPT=${OPT:--O2}
+# HEVC (H.265) decoding for HEIC lives only in libde265. WITH_HEVC=0 builds without it: then run
+#   WITH_HEVC=0 build.sh heif im_configure im_make link
+# and HEIC files stop opening while AVIF (AV1) keeps working.
+WITH_HEVC=${WITH_HEVC:-1}
+export CFLAGS="$OPT -DNDEBUG -fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
+export CXXFLAGS="$CFLAGS"
+export LDFLAGS="-L$P/lib -fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
+export CPPFLAGS="-I$P/include"
+export PKG_CONFIG_PATH="$P/lib/pkgconfig" EM_PKG_CONFIG_PATH="$P/lib/pkgconfig" PKG_CONFIG_LIBDIR="$P/lib/pkgconfig"
+
+# Pinned sources: the ImageMagick project's own forks of each delegate (github.com/ImageMagick/<name>),
+# at the commits ImageMagick/Dependencies pinned on 2026-12-02.
+SRC="
+zlib 7ac4b95dcd62251e3a7d9e5e7118e54bb8e77677
+png 1ccb8b78643c7ad5360f00719a1e952ce0be7a53
+jpeg-turbo 9d19b46aaa956004d6792d8a4780b47199befd88
+tiff 3021cd03440ba6954f8bdf2b7ad4557a36092cd8
+webp b981ef267195cb12f2cb97e4dd23e12a1323a4ce
+lcms bd5d9d288646a9c8ba2d9fba965bb53f331b67bf
+freetype c872866d7b45c6926d82a636c3f9055472e6c334
+de265 5a0bf9f624d810de6af20e41ac3cfd92bf7de508
+aom ba117e742558a0565672ab9fc675e78789070ba6
+heif 498042a72e805c50e5e84b57e15327f3cfdf6a63
+openjpeg 97ce1d10749b1a02d657eae491e80c572ca183b2
+jpeg-xl d00b49945f904423b987220b2b2db3f9bb5af825
+highway e1a586af5be6358bb983ff608f9678a622209ca3
+brotli 62877063ab55b3494bdee9d1239156754aed6413
+raw 71399d76efc3fa915bf3fb01ddede994b549a80a
+exr 867a34b478227ff8d52aed47ee7dce933eb265d8
+imath 1ec391453dd33f3432018d3a266e3d177a705235
+xml 3ba73c8312b7ac88adc1a2e62df13d0827e93a0f
+bzip2 abffe764f875f71d051efb19d4c83139375f82d7
+zstd 294aecc30cb5e97efd5736adc77d13927c7ef67e
+openjph 6aa992bce2f4fbaa16bde4e5976ff2dfd70c43c5
+"
+IM_COMMIT=7289289c644dc34e1e53b7b483a1b6f21758eac8   # ImageMagick release tag 7.1.2-36
+
+step_fetch() {
+  cd $S
+  echo "$SRC" | while read n sha; do [ -n "$n" ] && $HERE/fetch.sh $n $sha; done
+  [ -d $W/im-src/.git ] || (cd $W && $HERE/fetch.sh im-src $IM_COMMIT ImageMagick/ImageMagick)
+}
+
+# The forks carry pre-generated Windows config headers next to the sources; they shadow the ones
+# cmake generates for Emscripten, so take them out of the checkouts.
+step_prepare() {
+  cd $S
+  for f in jpeg-turbo/src/jconfig.h jpeg-turbo/src/jconfigint.h jpeg-turbo/src/jversion.h tiff/libtiff/tif_config.h tiff/libtiff/tiffconf.h \
+    xml/config.h xml/include/libxml/xmlversion.h openjpeg/src/lib/openjp2/opj_config.h openjpeg/src/lib/openjp2/opj_config_private.h \
+    de265/libde265/de265-version.h aom/config/aom_config.h aom/config/aom_dsp_rtcd.h aom/config/aom_scale_rtcd.h aom/config/aom_version.h aom/config/av1_rtcd.h heif/libheif/heif_version.h jpeg-xl/lib/include/jxl/version.h \
+    imath/src/Imath/ImathConfig.h png/pnglibconf.h; do
+    [ -f "$S/$f" ] && mv "$S/$f" "$S/$f.windows-prebuilt" || true
+  done
+}
+
+cm() { # cm <name> <srcdir> [cmake args...]
+  local n=$1 src=$2; shift 2
+  rm -rf $B/$n; mkdir -p $B/$n
+  emcmake cmake -G Ninja -S $src -B $B/$n -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$P \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH=$P -DCMAKE_FIND_ROOT_PATH=$P -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_C_FLAGS="$CFLAGS" -DCMAKE_CXX_FLAGS="$CXXFLAGS" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "$@"
+  ninja -C $B/$n -j$J
+  ninja -C $B/$n install
+}
+
+step_zlib() { cm zlib $S/zlib -DZLIB_BUILD_TESTING=OFF -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_MINIZIP=OFF; rm -f $P/lib/libz.so*; }
+step_bzip2() { cd $S/bzip2 && emmake make -j$J libbz2.a CC=emcc AR=emar RANLIB=emranlib CFLAGS="$CFLAGS -D_FILE_OFFSET_BITS=64" && cp libbz2.a $P/lib/ && cp bzlib.h $P/include/; }
+step_zstd() { cm zstd $S/zstd/build/cmake -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_SHARED=OFF -DZSTD_BUILD_STATIC=ON -DZSTD_MULTITHREAD_SUPPORT=OFF -DZSTD_BUILD_TESTS=OFF; }
+step_brotli() { cm brotli $S/brotli -DBROTLI_DISABLE_TESTS=ON -DBROTLI_BUILD_TOOLS=OFF; }
+step_png() { cm png $S/png -DPNG_SHARED=OFF -DPNG_STATIC=ON -DPNG_TESTS=OFF -DPNG_TOOLS=OFF -DPNG_FRAMEWORK=OFF -DPNG_HARDWARE_OPTIMIZATIONS=OFF; }
+step_jpeg() { cm jpeg $S/jpeg-turbo -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_SIMD=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF; }
+step_webp() { cm webp $S/webp -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF -DWEBP_BUILD_WEBP_JS=OFF -DWEBP_USE_THREAD=OFF -DWEBP_ENABLE_SIMD=OFF; }
+step_tiff() { cm tiff $S/tiff -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF -Dlzma=OFF -Djbig=OFF -Dlerc=OFF -Dlibdeflate=OFF -Dcxx=OFF -Dtiff-opengl=OFF; }
+step_lcms() { cm lcms $S/lcms -DLCMS2_BUILD_TOOLS=OFF -DLCMS2_BUILD_TESTS=OFF -DLCMS2_WITH_THREADS=OFF || { cd $S/lcms && emconfigure ./configure --host=wasm32-unknown-emscripten --prefix=$P --disable-shared --without-jpeg --without-tiff --without-threads && emmake make -C src -j$J install && emmake make -C include install && emmake make install-pkgconfigDATA; }; rm -f $P/lib/liblcms2.so $P/lib/liblcms2.so.2 $P/lib/liblcms2.so.2.20.0; }
+step_freetype() { cm freetype $S/freetype -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_BZIP2=ON -DFT_REQUIRE_ZLIB=ON -DFT_REQUIRE_PNG=ON; }
+step_xml() { cm xml $S/xml -DLIBXML2_WITH_PYTHON=OFF -DLIBXML2_WITH_LZMA=OFF -DLIBXML2_WITH_ZLIB=OFF -DLIBXML2_WITH_ICONV=OFF -DLIBXML2_WITH_ICU=OFF -DLIBXML2_WITH_THREADS=OFF -DLIBXML2_WITH_PROGRAMS=OFF -DLIBXML2_WITH_TESTS=OFF -DLIBXML2_WITH_HTTP=OFF -DLIBXML2_WITH_MODULES=OFF -DLIBXML2_WITH_DEBUG=OFF -DLIBXML2_WITH_CATALOG=OFF; }
+step_openjpeg() { cm openjpeg $S/openjpeg -DBUILD_CODEC=OFF -DBUILD_TESTING=OFF -DBUILD_STATIC_LIBS=ON; }
+step_de265() { [ "$WITH_HEVC" = 1 ] || { rm -f $P/lib/libde265.a $P/lib/pkgconfig/libde265.pc; return 0; }; cm de265 $S/de265 -DENABLE_SDL=OFF -DENABLE_DECODER=OFF -DENABLE_ENCODER=OFF -DDISABLE_SSE=ON; }
+step_aom() { cm aom $S/aom -DAOM_TARGET_CPU=generic -DENABLE_DOCS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_TESTS=OFF -DENABLE_TOOLS=OFF -DENABLE_TESTDATA=OFF -DCONFIG_MULTITHREAD=0 -DCONFIG_RUNTIME_CPU_DETECT=0 -DCONFIG_WEBM_IO=0 -DCONFIG_AV1_HIGHBITDEPTH=1 -DCONFIG_REALTIME_ONLY=0; }
+step_heif() { cm heif $S/heif -DCMAKE_CXX_FLAGS="$CXXFLAGS -D__EMSCRIPTEN_STANDALONE_WASM__" -DWITH_EXAMPLES=OFF -DWITH_GDK_PIXBUF=OFF -DBUILD_TESTING=OFF -DENABLE_PLUGIN_LOADING=OFF -DENABLE_MULTITHREADING_SUPPORT=OFF -DENABLE_PARALLEL_TILE_DECODING=OFF \
+  -DWITH_LIBDE265=$([ "$WITH_HEVC" = 1 ] && echo ON || echo OFF) -DWITH_AOM_DECODER=ON -DWITH_AOM_ENCODER=ON -DWITH_X265=OFF -DWITH_DAV1D=OFF -DWITH_RAV1E=OFF -DWITH_SvtEnc=OFF -DWITH_KVAZAAR=OFF -DWITH_FFMPEG_DECODER=OFF -DWITH_JPEG_DECODER=ON -DWITH_JPEG_ENCODER=OFF \
+  -DWITH_OpenJPEG_DECODER=ON -DWITH_OpenJPEG_ENCODER=OFF -DWITH_UNCOMPRESSED_CODEC=ON -DWITH_LIBSHARPYUV=OFF -DWITH_OpenH264_DECODER=OFF -DWITH_X264=OFF -DWITH_VVDEC=OFF -DWITH_VVENC=OFF -DWITH_UVG266=OFF -DWITH_OPENJPH_ENCODER=OFF -DWITH_HEADER_COMPRESSION=ON; }
+step_highway() { cm highway $S/highway -DHWY_ENABLE_TESTS=OFF -DHWY_ENABLE_EXAMPLES=OFF -DHWY_ENABLE_CONTRIB=OFF -DBUILD_TESTING=OFF; }
+step_jxl() { cm jxl $S/jpeg-xl -DBUILD_TESTING=OFF -DJPEGXL_ENABLE_TOOLS=OFF -DJPEGXL_ENABLE_DOXYGEN=OFF -DJPEGXL_ENABLE_MANPAGES=OFF -DJPEGXL_ENABLE_BENCHMARK=OFF -DJPEGXL_ENABLE_EXAMPLES=OFF -DJPEGXL_ENABLE_JNI=OFF -DJPEGXL_ENABLE_SJPEG=OFF -DJPEGXL_ENABLE_OPENEXR=OFF -DJPEGXL_ENABLE_SKCMS=OFF -DJPEGXL_FORCE_SYSTEM_LCMS2=ON -DJPEGXL_FORCE_SYSTEM_BROTLI=ON -DJPEGXL_FORCE_SYSTEM_HWY=ON -DJPEGXL_ENABLE_TRANSCODE_JPEG=ON -DJPEGXL_ENABLE_JPEGLI=OFF -DJPEGXL_ENABLE_PLUGINS=OFF -DJPEGXL_STATIC=ON -DJPEGXL_BUNDLE_LIBPNG=OFF; }
+step_raw() { # LibRaw's plain makefile (its autotools files do not regenerate with current autoconf)
+  cd $S/raw && mkdir -p object lib && rm -f object/*.o lib/libraw.a
+  emmake make -f Makefile.dist -j$J lib/libraw.a CC=emcc CXX=em++ CFLAGS="$CXXFLAGS -I. -I$P/include -w -DLIBRAW_NOTHREADS -DUSE_ZLIB -DUSE_JPEG -DUSE_JPEG8 -DUSE_LCMS2"
+  rm -f $P/lib/libraw.a $P/lib/libraw_r.a && emar crs $P/lib/libraw.a object/*.o && cp $P/lib/libraw.a $P/lib/libraw_r.a
+  mkdir -p $P/include/libraw && cp libraw/*.h $P/include/libraw/
+  local v="$(sed -n 's/^#define LIBRAW_MAJOR_VERSION *//p' libraw/libraw_version.h).$(sed -n 's/^#define LIBRAW_MINOR_VERSION *//p' libraw/libraw_version.h).$(sed -n 's/^#define LIBRAW_PATCH_VERSION *//p' libraw/libraw_version.h)"
+  for n in libraw libraw_r; do printf 'prefix=%s\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\nName: %s\nDescription: Raw image decoder library\nRequires.private: lcms2 libjpeg zlib\nVersion: %s\nLibs: -L${libdir} -l%s\nCflags: -I${includedir}/libraw -I${includedir}\n' "$P" $n "$v" ${n#lib} > $P/lib/pkgconfig/$n.pc; done
+}
+step_imath() { cm imath $S/imath -DBUILD_TESTING=OFF -DIMATH_INSTALL_PKG_CONFIG=ON; }
+step_exr() { cm exr $S/exr -DBUILD_TESTING=OFF -DOPENEXR_BUILD_TOOLS=OFF -DOPENEXR_BUILD_EXAMPLES=OFF -DOPENEXR_INSTALL_TOOLS=OFF -DOPENEXR_INSTALL_DOCS=OFF -DOPENEXR_ENABLE_THREADING=OFF -DOPENEXR_FORCE_INTERNAL_DEFLATE=ON -DOPENEXR_BUILD_PYTHON=OFF -DBUILD_WEBSITE=OFF; }
+step_openjph() { cm openjph $S/openjph -DOJPH_BUILD_EXECUTABLES=OFF -DOJPH_ENABLE_TIFF_SUPPORT=OFF -DOJPH_DISABLE_SIMD=ON -DOJPH_BUILD_STREAM_EXPAND=OFF; }
+
+IM_CONF="--host=wasm32-unknown-emscripten --prefix=$P/im --disable-shared --enable-static --disable-openmp --without-threads --disable-opencl --disable-dpc
+  --disable-docs --disable-dependency-tracking --disable-largefile --enable-zero-configuration --disable-assert --disable-installed
+  --with-quantum-depth=16 --enable-hdri=no --with-gs-font-dir=none --with-urw-base35-font-dir=none --with-urw-base35-type1-font-dir=none --without-modules --without-magick-plus-plus --without-perl --without-x --with-utilities
+  --without-fontconfig --without-gvc --without-lzma --without-pango --without-rsvg --without-raqm --without-wmf --without-djvu --without-gslib --without-dps --without-fftw --without-flif --without-fpx --without-jbig --without-lqr --without-zip --without-uhdr --without-dmr"
+step_im_configure() {
+  cd $W/im-src && rm -rf $B/im && mkdir -p $B/im && cd $B/im &&
+  emconfigure $W/im-src/configure $IM_CONF CFLAGS="$CFLAGS" CXXFLAGS="$CXXFLAGS" LDFLAGS="$LDFLAGS" PKG_CONFIG="pkg-config --static"
+}
+step_im_make() { cd $B/im && emmake make -j$J MagickCore/libMagickCore-7.Q16.la MagickWand/libMagickWand-7.Q16.la utilities/magick.o; }
+step_link() { $HERE/link.sh; }
+
+ALL="fetch prepare zlib bzip2 zstd brotli png jpeg webp tiff lcms freetype xml openjpeg de265 aom heif highway jxl raw imath openjph exr im_configure im_make link"
+for s in ${@:-$ALL}; do
+  if [ $# -eq 0 ] && [ -e $W/stamps/$s ]; then echo "== $s (done)"; continue; fi
+  echo "== $s"; ( step_$s ) > $W/stamps/$s.log 2>&1 && touch $W/stamps/$s || { echo "FAILED $s (see $W/stamps/$s.log)"; tail -30 $W/stamps/$s.log; exit 1; }
+done
+
+
+==============================================================================
+FILE engines/magick/build/fetch.sh
+==============================================================================
+#!/bin/bash
+# usage: fetch.sh name sha [owner/repo]
+name=$1; sha=$2; repo=${3:-ImageMagick/$1}
+[ -d "$name/.git" ] && exit 0
+mkdir -p "$name" && cd "$name" && git init -q && git remote add origin https://github.com/$repo.git && git fetch -q --depth 1 origin "$sha" && git checkout -q FETCH_HEAD && echo "ok $name" || echo "FAIL $name"
+
+
+==============================================================================
+FILE engines/magick/build/link.sh
+==============================================================================
+#!/bin/bash
+# Links ImageMagick's `magick` CLI into assets/magick.wasm + glue/magick.mjs (ES module, web+worker).
+# With NODE=1 it links a Node flavour into $W/node/ instead (for quick local checks; not shipped).
+set -e
+HERE="$(cd "$(dirname "$0")"; pwd -P)"
+W=${MAGICK_WORK:-/root/work/magick}; B=$W/build; P=$W/prefix
+source ${EMSDK_DIR:-/opt/emsdk}/emsdk_env.sh >/dev/null 2>&1
+cd $B/im
+# every static delegate ImageMagick's configure found (order as configure wrote it)
+DEPS=$(sed -n 's/^MAGICK_DEP_LIBS = //p' Makefile | head -1)
+[ -n "$DEPS" ] || DEPS=$(sed -n 's/^LIBS = //p' Makefile | head -1)
+if [ -n "$NODE" ]; then OUT=$W/node; ENVS=node; else OUT=$W/out; ENVS=web,worker; fi
+# WITH_HEVC=0: link without libde265 (libheif must have been rebuilt with WITH_HEVC=0 first, see build.sh).
+# The result goes to $W/out-nohevc and is NOT copied into the engine; copy it by hand to swap it in.
+if [ "${WITH_HEVC:-1}" = 0 ]; then DEPS=${DEPS//-lde265/}; OUT=$OUT-nohevc; fi
+mkdir -p $OUT
+em++ ${OPT:--O2} -fwasm-exceptions -sSUPPORT_LONGJMP=wasm \
+  utilities/magick.o MagickWand/.libs/libMagickWand-7.Q16.a MagickCore/.libs/libMagickCore-7.Q16.a \
+  -L$P/lib $DEPS $EXTRA_LIBS \
+  -o $OUT/magick.mjs \
+  -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createMagick -sENVIRONMENT=$ENVS \
+  -sDYNAMIC_EXECUTION=0 -sFILESYSTEM=1 -sFORCE_FILESYSTEM=1 \
+  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=4294967296 -sSTACK_SIZE=8388608 \
+  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sEXPORTED_RUNTIME_METHODS=FS,callMain -sEXPORTED_FUNCTIONS=_main \
+  -sASSERTIONS=0 -sERROR_ON_UNDEFINED_SYMBOLS=1 -sTEXTDECODER=2 --closure 0
+ls -l $OUT
+if [ -z "$NODE" ] && [ "${WITH_HEVC:-1}" = 1 ]; then
+  E="$(dirname "$HERE")"; mkdir -p $E/assets $E/glue
+  cp $OUT/magick.wasm $E/assets/magick.wasm
+  cp $OUT/magick.mjs $E/glue/magick.mjs
+fi
+
+
+==============================================================================
+FILE engines/cad/build/patch-occt.mjs
+==============================================================================
+// occt-import-js ships Emscripten glue whose embind builds invoker functions with `new Function`, which the page's
+// Content-Security-Policy forbids. This rewrites the two places with the closure-based versions Emscripten itself
+// uses when built with -sDYNAMIC_EXECUTION=0. The wasm binary is used unchanged.
+//   node build/patch-occt.mjs      (after `npm i` in engines/cad)
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const here = path.dirname(fileURLToPath(import.meta.url));
+const src = path.join(here, '../node_modules/occt-import-js/dist/occt-import-js.js');
+let s = fs.readFileSync(src, 'utf8');
+const cut = (from, to, repl) => { const a = s.indexOf(from), b = s.indexOf(to, a); if (a < 0 || b < 0) throw new Error('pattern not found: ' + from); s = s.slice(0, a) + repl + s.slice(b); };
+cut('function craftInvokerFunction(', 'var ensureOverloadTable', `function craftInvokerFunction(humanName,argTypes,classType,cppInvokerFunc,cppTargetFunc,isAsync){var argCount=argTypes.length;if(argCount<2){throwBindingError("argTypes array size mismatch! Must at least get return value and 'this' types!")}var isClassMethodFunc=argTypes[1]!==null&&classType!==null;var needsDestructorStack=usesDestructorStack(argTypes);var returns=argTypes[0].name!=="void";var expectedArgCount=argCount-2;var invokerFn=function(...args){var destructors=[];var argsWired=new Array(expectedArgCount);var invokerFuncArgs=[cppTargetFunc];var thisWired;if(isClassMethodFunc){thisWired=argTypes[1]["toWireType"](destructors,this);invokerFuncArgs.push(thisWired)}for(var i=0;i<expectedArgCount;++i){argsWired[i]=argTypes[i+2]["toWireType"](destructors,args[i]);invokerFuncArgs.push(argsWired[i])}var rv=cppInvokerFunc(...invokerFuncArgs);if(needsDestructorStack){runDestructors(destructors)}else{for(var i=isClassMethodFunc?1:2;i<argTypes.length;i++){var param=i===1?thisWired:argsWired[i-2];if(argTypes[i].destructorFunction!==null){argTypes[i].destructorFunction(param)}}}if(returns){return argTypes[0]["fromWireType"](rv)}};return createNamedFunction(humanName,invokerFn)}`);
+cut('var __emval_get_method_caller=', 'var __emval_get_property', `var __emval_get_method_caller=(argCount,argTypes,kind)=>{var types=emval_lookupTypes(argCount,argTypes);var retType=types.shift();argCount--;var invokerFunction=(obj,func,destructorsRef,args)=>{var offset=0;var argN=new Array(argCount);for(var i=0;i<argCount;++i){argN[i]=types[i].readValueFromPointer(args+offset);offset+=types[i].argPackAdvance}var rv=kind===1?Reflect.construct(func,argN):kind===0?func.apply(obj,argN):func.call(...argN);if(!retType.isVoid){return emval_returnValue(retType,destructorsRef,rv)}};var functionName=\`methodCaller<(\${types.map(t=>t.name).join(", ")}) => \${retType.name}>\`;return emval_addMethodCaller(createNamedFunction(functionName,invokerFunction))};`);
+if (/newFunc\(Function/.test(s)) throw new Error('a dynamic invoker is still present');
+fs.mkdirSync(path.join(here, '../lib'), { recursive: true });
+fs.writeFileSync(path.join(here, '../lib/occt-import-js.patched.cjs'), '/* occt-import-js 0.0.23 glue (LGPL-2.1), patched by build/patch-occt.mjs to avoid new Function */\n' + s);
+console.log('wrote lib/occt-import-js.patched.cjs', s.length);
